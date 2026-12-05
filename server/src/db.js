@@ -2,7 +2,11 @@ const { PrismaClient } = require('@prisma/client');
 const { PrismaPg } = require('@prisma/adapter-pg');
 const config = require('./config');
 
-const adapter = new PrismaPg({ connectionString: config.databaseUrl });
-const prisma = new PrismaClient({ adapter });
+const globalForPrisma = globalThis;
 
-module.exports = prisma;
+if (!globalForPrisma.__ryvonPrisma) {
+  const adapter = new PrismaPg({ connectionString: config.databaseUrl });
+  globalForPrisma.__ryvonPrisma = new PrismaClient({ adapter });
+}
+
+module.exports = globalForPrisma.__ryvonPrisma;

@@ -1,4 +1,17 @@
-const API_BASE_URL = (typeof window !== 'undefined' && window.RYVON_API_BASE_URL) || '/api';
+const ENV_API_BASE_URL =
+  (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_BASE_URL) || '';
+
+const API_BASE_URL = (
+  (typeof window !== 'undefined' && window.RYVON_API_BASE_URL) ||
+  ENV_API_BASE_URL ||
+  '/api'
+).replace(/\/+$/, '');
+
+const IS_LOCAL_DEV =
+  (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.DEV) ||
+  (typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'));
+
 const DIRECT_BACKEND_URL = 'http://localhost:3000/api';
 
 export const AUTH_USER_KEY = 'ryvon-auth-user';
@@ -42,13 +55,13 @@ export const api = {
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
     let res;
-    let url = `${API_BASE_URL}${endpoint}`;
+    const url = `${API_BASE_URL}${endpoint}`;
 
     try {
       res = await fetch(url, { ...options, headers });
     } catch (networkErr) {
-      // If relative /api failed (e.g. proxy unavailable), try direct backend port 3000
-      if (!API_BASE_URL.includes(':3000')) {
+      // Only fall back to localhost:3000 during local development
+      if (IS_LOCAL_DEV && !API_BASE_URL.includes(':3000')) {
         try {
           res = await fetch(`${DIRECT_BACKEND_URL}${endpoint}`, { ...options, headers });
         } catch (directErr) {
@@ -57,7 +70,7 @@ export const api = {
           throw err;
         }
       } else {
-        const err = new Error('Unable to connect to RYVON backend server. Please verify backend is running on port 3000.');
+        const err = new Error('Unable to connect to RYVON backend service. Please try again shortly.');
         err.isNetworkError = true;
         throw err;
       }
@@ -72,10 +85,11 @@ export const api = {
     }
 
     // Check if proxy returned backend offline or bad gateway
-    const isProxyDown = json?.error?.code === 'BACKEND_OFFLINE' || (!res.ok && (res.status === 502 || res.status === 503 || res.status === 504));
-    if (isProxyDown) {
-      // Try direct backend connection as fallback
-      if (!url.includes(':3000')) {
+    const isGatewayDown =
+      json?.error?.code === 'BACKEND_OFFLINE' ||
+      (!res.ok && (res.status === 502 || res.status === 503 || res.status === 504));
+    if (isGatewayDown) {
+      if (IS_LOCAL_DEV && !url.includes(':3000')) {
         try {
           const directRes = await fetch(`${DIRECT_BACKEND_URL}${endpoint}`, { ...options, headers });
           if (directRes.ok) {
@@ -86,9 +100,15 @@ export const api = {
           // Direct also failed
         }
       }
-      const err = new Error(json?.error?.message || 'Unable to connect to the backend server. Please verify the backend is running.');
+      const err = new Error(
+        json?.error?.message ||
+          (IS_LOCAL_DEV
+            ? 'Unable to connect to the backend server. Please verify the backend is running on port 3000.'
+            : 'Backend service is temporarily unavailable. Please try again shortly.')
+      );
       err.isNetworkError = true;
       err.status = res.status;
+      err.code = json?.error?.code;
       throw err;
     }
 
