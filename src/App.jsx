@@ -38,6 +38,7 @@ import Contact from './pages/Contact';
 import Faq from './pages/Faq';
 import Login from './pages/Login';
 import Register from './pages/Register';
+import Operations from './pages/Operations';
 
 // Helper component to scroll to top on path change
 function ScrollToTop() {
@@ -95,6 +96,7 @@ function AppContent() {
         {/* Profile */}
         <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
         <Route path="/pages/profile.html" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
+        <Route path="/ops" element={<ProtectedRoute><Operations /></ProtectedRoute>} />
 
         {/* Urban Striker Rider DNA Experience */}
         <Route path="/urban-striker" element={<UrbanStriker />} />

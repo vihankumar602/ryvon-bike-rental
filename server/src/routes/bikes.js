@@ -39,8 +39,8 @@ router.get('/:id', validate({ params: schemas.bikeIdParam }), asyncHandler(async
 }));
 
 router.get('/:id/availability', validate({ params: schemas.bikeIdParam, query: schemas.availabilityQuery }), asyncHandler(async (req, res) => {
-  const result = await bookingService.checkAvailability(req.params.id, req.query.start, req.query.end);
-  res.json({ data: { ...result, start: req.query.start, end: req.query.end } });
+  const result = await bookingService.checkAvailability(req.params.id, req.query.start, req.query.end, req.query.hub || null);
+  res.json({ data: { ...result, start: req.query.start, end: req.query.end, hub: req.query.hub || null } });
 }));
 
 module.exports = router;

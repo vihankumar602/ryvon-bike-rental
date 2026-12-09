@@ -551,6 +551,13 @@ export default function Header() {
                       ⚙️ Account Settings
                     </Link>
                   </li>
+                  {(user.role === 'STAFF' || user.role === 'ADMIN') && (
+                    <li>
+                      <Link to="/ops" onClick={() => setUserDropdownOpen(false)}>
+                        🛡️ Staff Operations
+                      </Link>
+                    </li>
+                  )}
                   <div className="user-dropdown-divider"></div>
                   <li>
                     <a

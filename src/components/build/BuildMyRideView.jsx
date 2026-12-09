@@ -15,6 +15,24 @@ import {
 } from '../../utils/dateValidation';
 import DateErrorNotice from '../common/DateErrorNotice';
 
+const REC_IMAGE_POSITIONS = {
+  iron883: 'center 54%',
+  hness350: 'center 54%',
+  eliminator450: 'center 50%',
+  aerox: 'center 52%',
+  ninja400: 'center 50%',
+  himalayan: '54% 55%',
+  hd440: 'center 52%',
+  scram411: 'center 50%',
+  ktmadv390: 'center 52%',
+  bmwf850: 'center 53%',
+  supermeteor: 'center 52%'
+};
+
+function getRecImagePosition(bikeId) {
+  return REC_IMAGE_POSITIONS[bikeId] || 'center 53%';
+}
+
 export const CITIES = [
   { id: 'Chandigarh', name: 'Chandigarh Base Hub' },
   { id: 'Delhi', name: 'Delhi NCR Central Hub' },
@@ -923,15 +941,18 @@ export default function BuildMyRideView({ isModal = false, onClose }) {
                           </span>
                         </div>
 
-                        <img
-                          src={getBikeImage(rec.bike)}
-                          alt={rec.bike.name}
-                          className="build-rec-img"
-                          onError={(e) => {
-                            e.currentTarget.onerror = null;
-                            e.currentTarget.src = '/assets/images/ryvon-superbike.png';
-                          }}
-                        />
+                        <div className="build-rec-img-wrap">
+                          <img
+                            src={getBikeImage(rec.bike)}
+                            alt={rec.bike.name}
+                            className="build-rec-img"
+                            style={{ objectPosition: getRecImagePosition(rec.bike.id) }}
+                            onError={(e) => {
+                              e.currentTarget.onerror = null;
+                              e.currentTarget.src = '/assets/images/ryvon-superbike.png';
+                            }}
+                          />
+                        </div>
 
                         <h3 className="build-rec-title">{rec.bike.name}</h3>
                         <div className="build-rec-specs">

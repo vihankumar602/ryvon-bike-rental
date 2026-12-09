@@ -15,7 +15,7 @@
     "migrate:dev": "prisma migrate dev",
     "migrate:deploy": "prisma migrate deploy",
     "seed": "node prisma/seed.js",
-    "test": "node --test --test-concurrency=1 tests/unit.test.js tests/auth.test.js tests/api.test.js",
+    "test": "node --test --test-concurrency=1 tests/unit.test.js tests/security_and_workflows.test.js tests/auth.test.js tests/api.test.js",
     "test:e2e": "node scripts/e2e-user-journey.js",
     "extract-data": "node scripts/extract-frontend-data.js"
   },

@@ -4,6 +4,7 @@ const express = require('express');
 const helmet = require('helmet');
 const cors = require('cors');
 const config = require('./config');
+const requestContext = require('./middleware/requestContext');
 const { apiLimiter } = require('./middleware/rateLimit');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
@@ -19,7 +20,16 @@ if (config.trustProxy) {
 // Helmet's default CSP would block the existing frontend's inline scripts/fonts, so it is
 // applied to /api only; static frontend files are served exactly as they are today.
 app.use('/api', helmet());
-const defaultDevOrigins = ['http://localhost:3000', 'http://127.0.0.1:3000', 'http://localhost:5500', 'http://127.0.0.1:5500', 'http://localhost:5173', 'http://127.0.0.1:5173'];
+app.use('/api', requestContext);
+
+const defaultDevOrigins = [
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+  'http://localhost:5500',
+  'http://127.0.0.1:5500',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+];
 const vercelOrigins = [
   process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null,
   process.env.VERCEL_BRANCH_URL ? `https://${process.env.VERCEL_BRANCH_URL}` : null,
@@ -33,23 +43,68 @@ const allowedCors = config.corsOrigins.length
       }
       callback(null, defaultDevOrigins.includes(origin) || vercelOrigins.includes(origin));
     };
-app.use('/api', cors({ origin: allowedCors, methods: ['GET', 'POST', 'PATCH', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization'] }));
+
+app.use(
+  '/api',
+  cors({
+    origin: allowedCors,
+    credentials: true,
+    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token', 'X-Request-Id'],
+    exposedHeaders: ['X-Request-Id'],
+  })
+);
 app.use('/api', apiLimiter);
+
+// Preserve rawBody for payment webhook signature verification and allow 8mb for base64 document uploads
+app.use(
+  '/api/payments/webhook',
+  express.json({
+    limit: '256kb',
+    verify: (req, _res, buf) => {
+      req.rawBody = buf.toString('utf8');
+    },
+  })
+);
+app.use('/api/verification/documents', express.json({ limit: '8mb' }));
+app.use('/api/users', express.json({ limit: '300kb' }));
 app.use('/api', express.json({ limit: '50kb' }));
 
 app.use('/api/health', require('./routes/health'));
+app.use('/api/ready', (req, res, next) => {
+  req.url = '/ready';
+  require('./routes/health')(req, res, next);
+});
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/users', require('./routes/users'));
+app.use('/api/verification', require('./routes/verification'));
 app.use('/api/bikes', require('./routes/bikes'));
+app.use('/api/assets', require('./routes/assets'));
 app.use('/api/extras', require('./routes/extras'));
 app.use('/api/bookings', require('./routes/bookings'));
+app.use('/api/ops', require('./routes/operations'));
+app.use('/api/payments', require('./routes/payments'));
+app.use('/api/support', require('./routes/support'));
 
-// ---- Existing frontend (served unchanged, same URLs as before) ---------------
-// Only these three paths are exposed, so server/.env and server/ source are never reachable.
+// ---- Static frontend fallback (dist or public assets + SPA entry) -----------
 const root = config.frontendDir;
-if (fs.existsSync(path.join(root, 'index.html'))) {
-  app.use('/assets', express.static(path.join(root, 'assets')));
+const distDir = path.join(root, 'dist');
+const publicAssetsDir = path.join(root, 'public', 'assets');
+const legacyAssetsDir = path.join(root, 'assets');
+if (fs.existsSync(distDir)) {
+  app.use(express.static(distDir));
+} else if (fs.existsSync(publicAssetsDir)) {
+  app.use('/assets', express.static(publicAssetsDir));
+} else if (fs.existsSync(legacyAssetsDir)) {
+  app.use('/assets', express.static(legacyAssetsDir));
+}
+if (fs.existsSync(path.join(root, 'pages'))) {
   app.use('/pages', express.static(path.join(root, 'pages')));
+}
+if (fs.existsSync(path.join(distDir, 'index.html'))) {
+  app.get('/', (req, res) => res.sendFile(path.join(distDir, 'index.html')));
+  app.get('/index.html', (req, res) => res.sendFile(path.join(distDir, 'index.html')));
+} else if (fs.existsSync(path.join(root, 'index.html'))) {
   app.get('/', (req, res) => res.sendFile(path.join(root, 'index.html')));
   app.get('/index.html', (req, res) => res.sendFile(path.join(root, 'index.html')));
 }

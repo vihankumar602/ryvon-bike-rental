@@ -1,47 +1,42 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
+const proxyTarget = process.env.VITE_PROXY_TARGET || 'http://127.0.0.1:3000';
+
 export default defineConfig({
   base: '/',
 
-  plugins: [
-    react()
-  ],
+  plugins: [react()],
 
   server: {
     port: 5173,
 
     proxy: {
       '/api': {
-        target: 'http://localhost:3000',
+        target: proxyTarget,
         changeOrigin: true,
 
         configure: (proxy) => {
-          proxy.on('error', (err, req, res) => {
-            console.error(
-              '[Vite Proxy] Backend connection failed:',
-              err.message
-            );
+          proxy.on('error', (err, _req, res) => {
+            console.error('[Vite Proxy] Backend connection failed:', err.message);
 
             if (res && !res.headersSent) {
               res.writeHead(503, {
-                'Content-Type': 'application/json'
+                'Content-Type': 'application/json',
               });
 
               res.end(
                 JSON.stringify({
                   error: {
                     code: 'BACKEND_OFFLINE',
-                    message:
-                      'RYVON backend is offline or unreachable on port 3000.'
-                  }
+                    message: `RYVON backend is offline or unreachable at ${proxyTarget}.`,
+                  },
                 })
               );
             }
           });
-        }
-      }
-    }
-  }
+        },
+      },
+    },
+  },
 });
-

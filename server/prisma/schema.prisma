@@ -1,6 +1,6 @@
 // RYVON database schema.
-// NOTE: the overlap-prevention exclusion constraint and CHECK constraints live in
-// prisma/migrations/*_init/migration.sql (Prisma cannot express them in this file).
+// NOTE: overlap-prevention exclusion constraints and CHECK constraints live in
+// prisma/migrations/*/migration.sql (Prisma cannot express them in this file).
 
 generator client {
   provider   = "prisma-client-js"
@@ -12,44 +12,267 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum UserRole {
+  RIDER
+  STAFF
+  ADMIN
+}
+
+enum AuthTokenPurpose {
+  EMAIL_VERIFY
+  PHONE_OTP
+  PASSWORD_RESET
+}
+
+enum VerificationKind {
+  IDENTITY
+  DRIVING_LICENCE
+  OPERATOR_APPROVAL
+}
+
+enum VerificationStatus {
+  NOT_STARTED
+  CONSENT_REQUIRED
+  PENDING_PROVIDER
+  NEEDS_MANUAL_REVIEW
+  RESUBMISSION_REQUIRED
+  VERIFIED
+  REJECTED
+  EXPIRED
+  PROVIDER_UNAVAILABLE
+}
+
+enum RiderResidency {
+  INDIAN
+  FOREIGN
+}
+
+enum DocumentScanStatus {
+  PENDING
+  CLEAN
+  INFECTED
+  UNAVAILABLE
+}
+
+enum AssetStatus {
+  ACTIVE
+  MAINTENANCE
+  INACTIVE
+  RETIRED
+}
+
 enum BookingStatus {
   CONFIRMED
   CANCELLED
+}
+
+enum OperationalStatus {
+  PENDING_ELIGIBILITY
+  PENDING_PAYMENT
+  PENDING_OPERATOR_APPROVAL
+  HOLD_EXPIRED
+  APPROVED
+  HANDED_OVER
+  RETURNED
+  CANCELLED
+  REJECTED
 }
 
 enum PaymentStatus {
   PENDING
   PAID
   REFUNDED
+  FAILED
+}
+
+enum ChecklistPhase {
+  PRE_HANDOVER
+  RETURN
+}
+
+enum PaymentTransactionType {
+  CHARGE
+  DEPOSIT_HOLD
+  REFUND
+}
+
+enum PaymentTransactionStatus {
+  CREATED
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  REFUND_PENDING
+  REFUNDED
+  DISPUTED
+}
+
+enum NotificationChannel {
+  EMAIL
+  SMS
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENT
+  FAILED
+  PROVIDER_UNAVAILABLE
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  WAITING_RIDER
+  RESOLVED
+  CLOSED
 }
 
 model User {
-  id            String    @id @default(uuid()) @db.Uuid
-  name          String
-  email         String    @unique
-  passwordHash  String?
-  googleId      String?   @unique
-  phone         String?
-  licenseNumber String?
-  avatar        String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
-  bookings      Booking[]
+  id                 String                      @id @default(uuid()) @db.Uuid
+  name               String
+  email              String                      @unique
+  passwordHash       String?
+  googleId           String?                     @unique
+  role               UserRole                    @default(RIDER)
+  phone              String?
+  licenseNumber      String?
+  location           String?
+  gender             String?
+  emergencyName      String?
+  emergencyRelation  String?
+  emergencyPhone     String?
+  notifySms          Boolean                     @default(false)
+  notifyEmail        Boolean                     @default(true)
+  avatar             String?
+  emailVerified      Boolean                     @default(false)
+  emailVerifiedAt    DateTime?
+  phoneVerified      Boolean                     @default(false)
+  phoneVerifiedAt    DateTime?
+  mfaEnabled         Boolean                     @default(false)
+  mfaSecretEncrypted String?
+  tokenVersion       Int                         @default(0)
+  createdAt          DateTime                    @default(now())
+  updatedAt          DateTime                    @updatedAt
+  bookings           Booking[]
+  sessions           UserSession[]
+  authTokens         AuthToken[]
+  verifications      RiderVerification[]         @relation("RiderVerifications")
+  reviewedChecks     RiderVerification[]         @relation("ReviewerVerifications")
+  documents          VerificationDocument[]
+  agreements         RentalAgreementAcceptance[]
+  paymentTxns        PaymentTransaction[]
+  notifications      NotificationOutbox[]
+  ticketsCreated     SupportTicket[]             @relation("TicketCreator")
+  ticketsAssigned    SupportTicket[]             @relation("TicketAssignee")
+  ticketMessages     SupportMessage[]
+  auditLogs          AuditLog[]
 
   @@map("users")
 }
 
+model UserSession {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  tokenHash  String    @unique
+  csrfSecret String
+  userAgent  String?
+  ipAddress  String?
+  lastSeenAt DateTime  @default(now())
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@map("user_sessions")
+}
+
+model AuthToken {
+  id         String           @id @default(uuid()) @db.Uuid
+  userId     String           @db.Uuid
+  purpose    AuthTokenPurpose
+  tokenHash  String
+  target     String
+  attempts   Int              @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime         @default(now())
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose, consumedAt])
+  @@index([tokenHash, purpose])
+  @@map("auth_tokens")
+}
+
+model RiderVerification {
+  id                    String                 @id @default(uuid()) @db.Uuid
+  userId                String                 @db.Uuid
+  kind                  VerificationKind
+  status                VerificationStatus     @default(NOT_STARTED)
+  riderResidency        RiderResidency         @default(INDIAN)
+  issuingCountry        String                 @default("IN")
+  documentType          String?
+  documentRefMasked     String?
+  licenceClass          String?
+  validFrom             DateTime?              @db.Date
+  expiresAt             DateTime?              @db.Date
+  idpRequired           Boolean                @default(false)
+  idpReferenceMasked    String?
+  providerName          String?
+  providerRef           String?
+  consentVersion        String?
+  consentPurpose        String?
+  consentedAt           DateTime?
+  reviewerId            String?                @db.Uuid
+  reviewedAt            DateTime?
+  reasonCode            String?
+  reviewerNotes         String?
+  inPersonMatchRequired Boolean                @default(true)
+  inPersonVerifiedAt    DateTime?
+  inPersonVerifiedBy    String?                @db.Uuid
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+  user                  User                   @relation("RiderVerifications", fields: [userId], references: [id], onDelete: Cascade)
+  reviewer              User?                  @relation("ReviewerVerifications", fields: [reviewerId], references: [id], onDelete: SetNull)
+  documents             VerificationDocument[]
+
+  @@unique([userId, kind])
+  @@index([status, kind])
+  @@map("rider_verifications")
+}
+
+model VerificationDocument {
+  id                String             @id @default(uuid()) @db.Uuid
+  userId            String             @db.Uuid
+  verificationId    String?            @db.Uuid
+  documentKind      String
+  storageKey        String             @unique
+  originalName      String
+  mimeType          String
+  sizeBytes         Int
+  sha256            String
+  malwareScanStatus DocumentScanStatus @default(PENDING)
+  metadataStripped  Boolean            @default(false)
+  retentionUntil    DateTime
+  deletedAt         DateTime?
+  createdAt         DateTime           @default(now())
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  verification      RiderVerification? @relation(fields: [verificationId], references: [id], onDelete: SetNull)
+
+  @@index([userId, deletedAt])
+  @@map("verification_documents")
+}
+
 model Bike {
-  id           String    @id
+  id           String              @id
   name         String
   brand        String
   type         String
   pricePerDay  Int
   deposit      Int
-  rating       Decimal   @db.Decimal(2, 1)
+  rating       Decimal             @db.Decimal(2, 1)
   fuel         String
   transmission String
-  available    Boolean   @default(true)
+  available    Boolean             @default(true)
   imgFile      String
   engine       String
   power        String
@@ -59,11 +282,54 @@ model Bike {
   topSpeed     String
   fuelCap      String
   extra        Json
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
   bookings     Booking[]
+  assets       PhysicalBikeAsset[]
 
   @@map("bikes")
+}
+
+model PhysicalBikeAsset {
+  id                 String              @id @default(uuid()) @db.Uuid
+  bikeModelId        String
+  registrationNumber String              @unique
+  vinOrFrameNo       String?
+  hubName            String
+  status             AssetStatus         @default(ACTIVE)
+  conditionGrade     String              @default("A")
+  odometerKm         Int                 @default(0)
+  insuranceExpiresAt DateTime?           @db.Date
+  pucExpiresAt       DateTime?           @db.Date
+  fitnessExpiresAt   DateTime?           @db.Date
+  lastServiceAt      DateTime?
+  nextServiceDueKm   Int?
+  operatorOwner      String              @default("RYVON Fleet Operations")
+  notes              String?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  bikeModel          Bike                @relation(fields: [bikeModelId], references: [id], onDelete: Restrict)
+  bookings           Booking[]
+  maintenanceLogs    MaintenanceRecord[]
+
+  @@index([bikeModelId, hubName, status])
+  @@map("physical_bike_assets")
+}
+
+model MaintenanceRecord {
+  id           String            @id @default(uuid()) @db.Uuid
+  assetId      String            @db.Uuid
+  type         String
+  description  String
+  blocksRental Boolean           @default(true)
+  openedAt     DateTime          @default(now())
+  clearedAt    DateTime?
+  createdById  String?           @db.Uuid
+  clearedById  String?           @db.Uuid
+  asset        PhysicalBikeAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@index([assetId, clearedAt])
+  @@map("maintenance_records")
 }
 
 model RentalExtra {
@@ -75,37 +341,214 @@ model RentalExtra {
   @@map("rental_extras")
 }
 
+model RentalAgreementVersion {
+  version       String                      @id
+  title         String
+  summary       String
+  termsText     String
+  termsHash     String
+  effectiveFrom DateTime                    @default(now())
+  active        Boolean                     @default(true)
+  acceptances   RentalAgreementAcceptance[]
+
+  @@map("rental_agreement_versions")
+}
+
+model RentalAgreementAcceptance {
+  id         String                 @id @default(uuid()) @db.Uuid
+  bookingId  String                 @unique
+  userId     String                 @db.Uuid
+  version    String
+  termsHash  String
+  acceptedAt DateTime               @default(now())
+  ipAddress  String?
+  userAgent  String?
+  booking    Booking                @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  user       User                   @relation(fields: [userId], references: [id], onDelete: Restrict)
+  agreement  RentalAgreementVersion @relation(fields: [version], references: [version], onDelete: Restrict)
+
+  @@map("rental_agreement_acceptances")
+}
+
 model Booking {
-  id             String        @id // human-readable reference, e.g. RDS-2026-483920
-  userId         String        @db.Uuid
-  bikeId         String
-  startDate      DateTime      @db.Date
-  endDate        DateTime      @db.Date
-  days           Int
-  pickupTime     String
-  pickupHub      String
-  destination    String?
-  source         String?
-  dailyRate      Int
-  rentalAmount   Int
-  extrasAmount   Int
-  discountAmount Int           @default(0)
-  serviceFee     Int
-  gstAmount      Int
-  totalAmount    Int
-  depositAmount  Int
-  couponCode     String?
-  extras         Json
-  paymentMode    String
-  paymentStatus  PaymentStatus @default(PENDING)
-  status         BookingStatus @default(CONFIRMED)
-  cancelledAt    DateTime?
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
-  user           User          @relation(fields: [userId], references: [id], onDelete: Restrict)
-  bike           Bike          @relation(fields: [bikeId], references: [id], onDelete: Restrict)
+  id                  String                     @id // human-readable reference, e.g. RDS-2026-483920
+  userId              String                     @db.Uuid
+  bikeId              String
+  assetId             String?                    @db.Uuid
+  startDate           DateTime                   @db.Date
+  endDate             DateTime                   @db.Date
+  days                Int
+  pickupTime          String
+  pickupHub           String
+  destination         String?
+  source              String?
+  dailyRate           Int
+  rentalAmount        Int
+  extrasAmount        Int
+  discountAmount      Int                        @default(0)
+  serviceFee          Int
+  gstAmount           Int
+  totalAmount         Int
+  depositAmount       Int
+  couponCode          String?
+  extras              Json
+  paymentMode         String
+  paymentStatus       PaymentStatus              @default(PENDING)
+  status              BookingStatus              @default(CONFIRMED)
+  operationalStatus   OperationalStatus          @default(PENDING_ELIGIBILITY)
+  holdExpiresAt       DateTime?
+  approvedById        String?                    @db.Uuid
+  approvedAt          DateTime?
+  rejectedReason      String?
+  cancellationReason  String?
+  cancelledAt         DateTime?
+  createdAt           DateTime                   @default(now())
+  updatedAt           DateTime                   @updatedAt
+  user                User                       @relation(fields: [userId], references: [id], onDelete: Restrict)
+  bike                Bike                       @relation(fields: [bikeId], references: [id], onDelete: Restrict)
+  asset               PhysicalBikeAsset?         @relation(fields: [assetId], references: [id], onDelete: SetNull)
+  agreementAcceptance RentalAgreementAcceptance?
+  checklists          HandoverChecklist[]
+  paymentTransactions PaymentTransaction[]
+  tickets             SupportTicket[]
 
   @@index([userId, createdAt])
   @@index([bikeId, startDate, endDate])
+  @@index([assetId, startDate, endDate])
+  @@index([operationalStatus, holdExpiresAt])
   @@map("bookings")
+}
+
+model HandoverChecklist {
+  id                  String         @id @default(uuid()) @db.Uuid
+  bookingId           String
+  phase               ChecklistPhase
+  odometerKm          Int
+  fuelPercent         Int
+  accessoriesJson     Json
+  damageNotes         String?
+  photoRefsJson       Json
+  inPersonIdMatched   Boolean        @default(false)
+  riderAcknowledgedAt DateTime?
+  staffUserId         String?        @db.Uuid
+  createdAt           DateTime       @default(now())
+  booking             Booking        @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@unique([bookingId, phase])
+  @@map("handover_checklists")
+}
+
+model PaymentTransaction {
+  id                String                   @id @default(uuid()) @db.Uuid
+  bookingId         String
+  userId            String                   @db.Uuid
+  provider          String
+  providerOrderId   String?
+  providerPaymentId String?
+  idempotencyKey    String                   @unique
+  type              PaymentTransactionType
+  amount            Int
+  currency          String                   @default("INR")
+  status            PaymentTransactionStatus @default(CREATED)
+  failureReason     String?
+  rawMeta           Json?
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
+  booking           Booking                  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  user              User                     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  events            PaymentEvent[]
+
+  @@index([bookingId, type])
+  @@index([providerOrderId])
+  @@map("payment_transactions")
+}
+
+model PaymentEvent {
+  id              String              @id @default(uuid()) @db.Uuid
+  transactionId   String?             @db.Uuid
+  provider        String
+  providerEventId String              @unique
+  eventType       String
+  payload         Json
+  processedAt     DateTime            @default(now())
+  transaction     PaymentTransaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+
+  @@map("payment_events")
+}
+
+model NotificationOutbox {
+  id              String              @id @default(uuid()) @db.Uuid
+  userId          String?             @db.Uuid
+  channel         NotificationChannel
+  template        String
+  recipientMasked String
+  payload         Json
+  idempotencyKey  String              @unique
+  status          NotificationStatus  @default(QUEUED)
+  attempts        Int                 @default(0)
+  providerRef     String?
+  lastError       String?
+  sentAt          DateTime?
+  createdAt       DateTime            @default(now())
+  user            User?               @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@map("notification_outbox")
+}
+
+model SupportTicket {
+  id           String           @id @default(uuid()) @db.Uuid
+  userId       String?          @db.Uuid
+  bookingId    String?
+  contactName  String
+  contactEmail String
+  contactPhone String?
+  category     String
+  subject      String
+  status       TicketStatus     @default(OPEN)
+  priority     String           @default("NORMAL")
+  assignedToId String?          @db.Uuid
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  user         User?            @relation("TicketCreator", fields: [userId], references: [id], onDelete: SetNull)
+  assignee     User?            @relation("TicketAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  booking      Booking?         @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  messages     SupportMessage[]
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+  @@map("support_tickets")
+}
+
+model SupportMessage {
+  id           String        @id @default(uuid()) @db.Uuid
+  ticketId     String        @db.Uuid
+  senderUserId String?       @db.Uuid
+  senderRole   String
+  body         String
+  internalNote Boolean       @default(false)
+  createdAt    DateTime      @default(now())
+  ticket       SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  sender       User?         @relation(fields: [senderUserId], references: [id], onDelete: SetNull)
+
+  @@index([ticketId, createdAt])
+  @@map("support_messages")
+}
+
+model AuditLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  requestId    String?
+  actorId      String?  @db.Uuid
+  actorRole    String?
+  action       String
+  resourceType String
+  resourceId   String?
+  ipAddress    String?
+  metadata     Json?
+  createdAt    DateTime @default(now())
+  actor        User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([resourceType, resourceId])
+  @@map("audit_logs")
 }

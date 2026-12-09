@@ -1,24 +1,44 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import api from '../utils/api';
 
 export default function Login() {
-  const { login } = useAuth();
+  const { login, completeMfaLogin } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  // Forgot / Reset Password state
+  // TOTP MFA challenge state (when user/staff has 2FA enabled)
+  const [mfaChallengeToken, setMfaChallengeToken] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
+
+  // Forgot / Reset Password state (2-step token request + confirm; only active when email delivery is configured)
+  const [recoveryAvailable, setRecoveryAvailable] = useState(null);
   const [showForgotModal, setShowForgotModal] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api.get('/auth/capabilities')
+      .then((caps) => {
+        if (active && caps) setRecoveryAvailable(Boolean(caps.recoveryAvailable));
+      })
+      .catch(() => {
+        if (active) setRecoveryAvailable(false);
+      });
+    return () => { active = false; };
+  }, []);
+  const [resetStep, setResetStep] = useState('request'); // 'request' | 'confirm'
   const [resetEmail, setResetEmail] = useState('');
+  const [resetToken, setResetToken] = useState('');
   const [resetNewPassword, setResetNewPassword] = useState('');
   const [resetConfirmPassword, setResetConfirmPassword] = useState('');
   const [showResetPassword, setShowResetPassword] = useState(false);
@@ -27,47 +47,95 @@ export default function Login() {
   const [resetError, setResetError] = useState('');
   const [resetSuccess, setResetSuccess] = useState('');
 
+  const completeNavigation = (loggedInUser) => {
+    toast(`Welcome back, ${loggedInUser?.name || 'Rider'}!`);
+    const redirectParam = searchParams.get('redirect');
+    const hasPendingBooking = sessionStorage.getItem('ryvon-pending-booking');
+    if (redirectParam) {
+      navigate(redirectParam);
+    } else if (hasPendingBooking) {
+      try {
+        const pb = JSON.parse(hasPendingBooking);
+        if (pb && pb.redirectUrl) {
+          navigate(pb.redirectUrl);
+          return;
+        }
+        if (pb && pb.bikeId) {
+          navigate(`/booking?bike=${pb.bikeId}&step=3`);
+          return;
+        }
+      } catch {}
+      navigate('/booking?step=3');
+    } else {
+      navigate('/');
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!email || !password) return;
-
     setLoading(true);
     setError('');
 
-    const res = await login(email, password);
+    if (mfaChallengeToken) {
+      const res = await completeMfaLogin(mfaChallengeToken, mfaCode.trim(), rememberMe);
+      setLoading(false);
+      if (res.success) {
+        completeNavigation(res.user);
+      } else {
+        setError(res.error || 'Invalid authenticator code.');
+      }
+      return;
+    }
+
+    if (!email || !password) {
+      setLoading(false);
+      return;
+    }
+
+    const res = await login(email, password, rememberMe);
     setLoading(false);
 
+    if (res.mfaRequired && res.challengeToken) {
+      setMfaChallengeToken(res.challengeToken);
+      setMfaCode('');
+      return;
+    }
+
     if (res.success) {
-      toast(`Welcome back, ${res.user.name || 'Rider'}!`);
-      const redirectParam = searchParams.get('redirect');
-      const hasPendingBooking = sessionStorage.getItem('ryvon-pending-booking');
-      if (redirectParam) {
-        navigate(redirectParam);
-      } else if (hasPendingBooking) {
-        try {
-          const pb = JSON.parse(hasPendingBooking);
-          if (pb && pb.redirectUrl) {
-            navigate(pb.redirectUrl);
-            return;
-          }
-          if (pb && pb.bikeId) {
-            navigate(`/booking?bike=${pb.bikeId}&step=3`);
-            return;
-          }
-        } catch (e) {}
-        navigate('/booking?step=3');
-      } else {
-        navigate('/');
-      }
+      completeNavigation(res.user);
     } else {
       setError(res.error || 'Invalid credentials. Please verify your email and password.');
     }
   };
 
+  const handleRequestResetToken = async (e) => {
+    e.preventDefault();
+    if (!resetEmail.trim()) {
+      setResetError('Please enter your registered email address.');
+      return;
+    }
+    setResetLoading(true);
+    setResetError('');
+    setResetSuccess('');
+    try {
+      const res = await api.post('/auth/forgot-password', { email: resetEmail.trim() });
+      setResetLoading(false);
+      const devHint = res?.devResetToken ? ` (Dev sandbox token: ${res.devResetToken})` : '';
+      if (res?.devResetToken) {
+        setResetToken(res.devResetToken);
+      }
+      setResetSuccess((res?.message || 'If an account matches this email, password reset instructions have been sent.') + devHint);
+      setResetStep('confirm');
+    } catch (err) {
+      setResetLoading(false);
+      setResetError(err.message || 'Unable to process reset request. Please try again later.');
+    }
+  };
+
   const handleResetSubmit = async (e) => {
     e.preventDefault();
-    if (!resetEmail || !resetNewPassword || !resetConfirmPassword) {
-      setResetError('Please fill in all fields.');
+    if (!resetToken.trim() || !resetNewPassword || !resetConfirmPassword) {
+      setResetError('Please enter the reset token and your new password.');
       return;
     }
     if (resetNewPassword.length < 8) {
@@ -85,23 +153,25 @@ export default function Login() {
 
     try {
       const res = await api.post('/auth/reset-password', {
-        email: resetEmail.trim(),
-        newPassword: resetNewPassword
+        token: resetToken.trim(),
+        newPassword: resetNewPassword,
       });
       setResetLoading(false);
-      const msg = res?.message || 'Password has been successfully updated!';
+      const msg = res?.message || 'Password has been updated!';
       setResetSuccess(msg);
-      toast('Password reset successfully! You can now sign in. ✓');
-      setEmail(resetEmail.trim());
+      toast('Password reset successfully! You can now sign in.');
+      if (resetEmail.trim()) setEmail(resetEmail.trim());
       setPassword(resetNewPassword);
       setError('');
       setTimeout(() => {
         setShowForgotModal(false);
         setResetSuccess('');
+        setResetStep('request');
+        setResetToken('');
       }, 1400);
     } catch (err) {
       setResetLoading(false);
-      setResetError(err.message || 'Unable to reset password. Please check your email.');
+      setResetError(err.message || 'Invalid or expired reset token.');
     }
   };
 
@@ -199,74 +269,116 @@ export default function Login() {
             )}
 
             <form id="auth-form" className="auth-form-glow" onSubmit={handleSubmit}>
-              <div className="field-wrap-glow">
-                <label htmlFor="auth-email">
-                  <span className="label-icon">✉</span> EMAIL ADDRESS OR USERNAME
-                </label>
-                <div className="input-wrap-glow">
-                  <span className="input-prefix-icon">
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path>
-                      <polyline points="22,6 12,13 2,6"></polyline>
-                    </svg>
-                  </span>
-                  <input
-                    type="text"
-                    required
-                    placeholder="you@example.com"
-                    id="auth-email"
-                    autoComplete="username email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="field-wrap-glow">
-                <label htmlFor="auth-password">
-                  <span className="label-icon">🔒</span> PASSWORD
-                </label>
-                <div className="input-wrap-glow">
-                  <span className="input-prefix-icon">
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fbbf24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                      <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-                    </svg>
-                  </span>
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    placeholder="••••••••"
-                    id="auth-password"
-                    className="has-toggle"
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                  />
+              {mfaChallengeToken ? (
+                <div className="field-wrap-glow">
+                  <label htmlFor="auth-mfa-code">
+                    <span className="label-icon">🛡️</span> 6-DIGIT AUTHENTICATOR CODE
+                  </label>
+                  <div className="input-wrap-glow">
+                    <span className="input-prefix-icon">🔐</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]{6}"
+                      maxLength={6}
+                      required
+                      placeholder="123456"
+                      id="auth-mfa-code"
+                      autoComplete="one-time-code"
+                      value={mfaCode}
+                      onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    />
+                  </div>
                   <button
                     type="button"
-                    className="password-toggle-btn-glow"
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    onClick={() => setShowPassword(!showPassword)}
+                    className="glow-forgot-link"
+                    style={{ marginTop: 8 }}
+                    onClick={() => {
+                      setMfaChallengeToken('');
+                      setMfaCode('');
+                      setError('');
+                    }}
                   >
-                    {showPassword ? (
-                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
-                        <line x1="1" y1="1" x2="23" y2="23"></line>
-                      </svg>
-                    ) : (
-                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                        <circle cx="12" cy="12" r="3"></circle>
-                      </svg>
-                    )}
+                    ← Back to email &amp; password
                   </button>
                 </div>
-              </div>
+              ) : (
+                <>
+                  <div className="field-wrap-glow">
+                    <label htmlFor="auth-email">
+                      <span className="label-icon">✉</span> EMAIL ADDRESS OR USERNAME
+                    </label>
+                    <div className="input-wrap-glow">
+                      <span className="input-prefix-icon">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path>
+                          <polyline points="22,6 12,13 2,6"></polyline>
+                        </svg>
+                      </span>
+                      <input
+                        type="text"
+                        required
+                        placeholder="you@example.com"
+                        id="auth-email"
+                        autoComplete="username email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="field-wrap-glow">
+                    <label htmlFor="auth-password">
+                      <span className="label-icon">🔒</span> PASSWORD
+                    </label>
+                    <div className="input-wrap-glow">
+                      <span className="input-prefix-icon">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fbbf24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                        </svg>
+                      </span>
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        placeholder="••••••••"
+                        id="auth-password"
+                        className="has-toggle"
+                        autoComplete="current-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="password-toggle-btn-glow"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        onClick={() => setShowPassword(!showPassword)}
+                      >
+                        {showPassword ? (
+                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
+                            <line x1="1" y1="1" x2="23" y2="23"></line>
+                          </svg>
+                        ) : (
+                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                            <circle cx="12" cy="12" r="3"></circle>
+                          </svg>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
 
               <div className="auth-glow-options">
                 <label className="glow-remember">
-                  <input type="checkbox" id="auth-remember" defaultChecked />
+                  <input
+                    type="checkbox"
+                    id="auth-remember"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                  />
                   <span>Remember me</span>
                 </label>
                 <button
@@ -274,6 +386,8 @@ export default function Login() {
                   className="glow-forgot-link"
                   onClick={() => {
                     setResetEmail(email);
+                    setResetStep('request');
+                    setResetToken('');
                     setResetNewPassword('');
                     setResetConfirmPassword('');
                     setResetError('');
@@ -286,7 +400,7 @@ export default function Login() {
               </div>
 
               <button className="btn-glow-submit" id="auth-submit-btn" type="submit" disabled={loading}>
-                {loading ? 'Signing in...' : 'Sign In to Dashboard →'}
+                {loading ? 'Signing in...' : mfaChallengeToken ? 'Verify Code & Sign In →' : 'Sign In to Dashboard →'}
               </button>
 
               <div className="glow-divider">
@@ -339,7 +453,11 @@ export default function Login() {
 
               {/* Short Explanatory Subtitle */}
               <p className="forgot-modal-subtitle">
-                Enter your registered email and choose a new password to restore access to your RYVON account.
+                {recoveryAvailable === false
+                  ? 'Account recovery via email is unavailable because email delivery is not configured on this server.'
+                  : resetStep === 'request'
+                    ? 'Enter your registered email to receive a single-use password reset token.'
+                    : 'Enter your single-use reset token and choose a new password to restore access.'}
               </p>
 
               {resetError && (
@@ -356,124 +474,146 @@ export default function Login() {
                 </div>
               )}
 
-              <form className="forgot-modal-form" onSubmit={handleResetSubmit}>
-                {/* 1. Registered Email Field */}
-                <div className="forgot-field-group">
-                  <label htmlFor="reset-email" className="forgot-field-label">
-                    Registered Email
-                  </label>
-                  <div className="forgot-input-wrap">
-                    <span className="forgot-input-icon">✉️</span>
-                    <input
-                      type="email"
-                      required
-                      placeholder="you@example.com"
-                      id="reset-email"
-                      className="forgot-input"
-                      autoComplete="email"
-                      value={resetEmail}
-                      onChange={(e) => setResetEmail(e.target.value)}
-                    />
+              {recoveryAvailable === false ? (
+                <div style={{ display: 'grid', gap: '12px' }}>
+                  <div className="forgot-modal-alert-error" role="status">
+                    <span>🔒</span>
+                    <span>
+                      Automated email reset links are disabled (`EMAIL_PROVIDER=unconfigured`). Contact site operations support to recover an account manually.
+                    </span>
                   </div>
+                  <button
+                    type="button"
+                    className="btn-forgot-cancel-link"
+                    onClick={() => setShowForgotModal(false)}
+                  >
+                    ← Back to Sign In
+                  </button>
                 </div>
-
-                {/* 2. New Password Field */}
-                <div className="forgot-field-group">
-                  <label htmlFor="reset-password" className="forgot-field-label">
-                    <span>New Password</span>
-                    <span className="label-hint">(min. 8 characters)</span>
-                  </label>
-                  <div className="forgot-input-wrap">
-                    <span className="forgot-input-icon">🔒</span>
-                    <input
-                      type={showResetPassword ? 'text' : 'password'}
-                      required
-                      minLength={8}
-                      placeholder="••••••••"
-                      id="reset-password"
-                      className="forgot-input has-toggle"
-                      autoComplete="new-password"
-                      value={resetNewPassword}
-                      onChange={(e) => setResetNewPassword(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="forgot-password-toggle-btn"
-                      aria-label={showResetPassword ? 'Hide password' : 'Show password'}
-                      onClick={() => setShowResetPassword(!showResetPassword)}
-                    >
-                      {showResetPassword ? (
-                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
-                          <line x1="1" y1="1" x2="23" y2="23"></line>
-                        </svg>
-                      ) : (
-                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                          <circle cx="12" cy="12" r="3"></circle>
-                        </svg>
-                      )}
-                    </button>
+              ) : resetStep === 'request' ? (
+                <form className="forgot-modal-form" onSubmit={handleRequestResetToken}>
+                  <div className="forgot-field-group">
+                    <label htmlFor="reset-email" className="forgot-field-label">
+                      Registered Email
+                    </label>
+                    <div className="forgot-input-wrap">
+                      <span className="forgot-input-icon">✉️</span>
+                      <input
+                        type="email"
+                        required
+                        placeholder="you@example.com"
+                        id="reset-email"
+                        className="forgot-input"
+                        autoComplete="email"
+                        value={resetEmail}
+                        onChange={(e) => setResetEmail(e.target.value)}
+                      />
+                    </div>
                   </div>
-                </div>
 
-                {/* 3. Confirm New Password Field */}
-                <div className="forgot-field-group">
-                  <label htmlFor="reset-confirm-password" className="forgot-field-label">
-                    Confirm New Password
-                  </label>
-                  <div className="forgot-input-wrap">
-                    <span className="forgot-input-icon">🔒</span>
-                    <input
-                      type={showResetConfirmPassword ? 'text' : 'password'}
-                      required
-                      minLength={8}
-                      placeholder="••••••••"
-                      id="reset-confirm-password"
-                      className="forgot-input has-toggle"
-                      autoComplete="new-password"
-                      value={resetConfirmPassword}
-                      onChange={(e) => setResetConfirmPassword(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="forgot-password-toggle-btn"
-                      aria-label={showResetConfirmPassword ? 'Hide password' : 'Show password'}
-                      onClick={() => setShowResetConfirmPassword(!showResetConfirmPassword)}
-                    >
-                      {showResetConfirmPassword ? (
-                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
-                          <line x1="1" y1="1" x2="23" y2="23"></line>
-                        </svg>
-                      ) : (
-                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                          <circle cx="12" cy="12" r="3"></circle>
-                        </svg>
-                      )}
-                    </button>
+                  <button type="submit" className="btn-forgot-save-gold" disabled={resetLoading}>
+                    {resetLoading ? 'Sending Reset Link...' : 'Request Reset Token →'}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-forgot-cancel-link"
+                    onClick={() => setResetStep('confirm')}
+                  >
+                    Already have a reset token? Enter it →
+                  </button>
+                </form>
+              ) : (
+                <form className="forgot-modal-form" onSubmit={handleResetSubmit}>
+                  <div className="forgot-field-group">
+                    <label htmlFor="reset-token" className="forgot-field-label">
+                      Single-Use Reset Token
+                    </label>
+                    <div className="forgot-input-wrap">
+                      <span className="forgot-input-icon">🔑</span>
+                      <input
+                        type="text"
+                        required
+                        minLength={16}
+                        placeholder="Paste token from email"
+                        id="reset-token"
+                        className="forgot-input"
+                        value={resetToken}
+                        onChange={(e) => setResetToken(e.target.value)}
+                      />
+                    </div>
                   </div>
-                </div>
 
-                {/* 4. Full-width Save New Password & Sign In Button */}
-                <button
-                  type="submit"
-                  className="btn-forgot-save-gold"
-                  disabled={resetLoading}
-                >
-                  {resetLoading ? 'Updating Password...' : 'Save New Password & Sign In →'}
-                </button>
+                  <div className="forgot-field-group">
+                    <label htmlFor="reset-password" className="forgot-field-label">
+                      <span>New Password</span>
+                      <span className="label-hint">(min. 8 characters)</span>
+                    </label>
+                    <div className="forgot-input-wrap">
+                      <span className="forgot-input-icon">🔒</span>
+                      <input
+                        type={showResetPassword ? 'text' : 'password'}
+                        required
+                        minLength={8}
+                        placeholder="••••••••"
+                        id="reset-password"
+                        className="forgot-input has-toggle"
+                        autoComplete="new-password"
+                        value={resetNewPassword}
+                        onChange={(e) => setResetNewPassword(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="forgot-password-toggle-btn"
+                        aria-label={showResetPassword ? 'Hide password' : 'Show password'}
+                        onClick={() => setShowResetPassword(!showResetPassword)}
+                      >
+                        {showResetPassword ? 'Hide' : 'Show'}
+                      </button>
+                    </div>
+                  </div>
 
-                {/* 5. Cancel / Back to Sign In Link */}
-                <button
-                  type="button"
-                  className="btn-forgot-cancel-link"
-                  onClick={() => setShowForgotModal(false)}
-                >
-                  Cancel / Back to Sign In
-                </button>
-              </form>
+                  <div className="forgot-field-group">
+                    <label htmlFor="reset-confirm-password" className="forgot-field-label">
+                      Confirm New Password
+                    </label>
+                    <div className="forgot-input-wrap">
+                      <span className="forgot-input-icon">🔒</span>
+                      <input
+                        type={showResetConfirmPassword ? 'text' : 'password'}
+                        required
+                        minLength={8}
+                        placeholder="••••••••"
+                        id="reset-confirm-password"
+                        className="forgot-input has-toggle"
+                        autoComplete="new-password"
+                        value={resetConfirmPassword}
+                        onChange={(e) => setResetConfirmPassword(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="forgot-password-toggle-btn"
+                        aria-label={showResetConfirmPassword ? 'Hide password' : 'Show password'}
+                        onClick={() => setShowResetConfirmPassword(!showResetConfirmPassword)}
+                      >
+                        {showResetConfirmPassword ? 'Hide' : 'Show'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button type="submit" className="btn-forgot-save-gold" disabled={resetLoading}>
+                    {resetLoading ? 'Updating Password...' : 'Save New Password & Sign In →'}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-forgot-cancel-link"
+                    onClick={() => setResetStep('request')}
+                  >
+                    ← Back / Request Another Token
+                  </button>
+                </form>
+              )}
             </div>
           </div>
         )}

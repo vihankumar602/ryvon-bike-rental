@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { useSearchParams, useNavigate, Link } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useCurrency } from '../context/CurrencyContext';
 import { useModal } from '../context/ModalContext';
 import { bikes } from '../data/bikes';

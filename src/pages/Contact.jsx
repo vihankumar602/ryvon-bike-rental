@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useToast } from '../context/ToastContext';
+import api from '../utils/api';
 
 export default function Contact() {
   const { toast } = useToast();
@@ -9,14 +10,39 @@ export default function Contact() {
   const [email, setEmail] = useState('');
   const [subject, setSubject] = useState('Booking & Availability');
   const [message, setMessage] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [createdTicket, setCreatedTicket] = useState(null);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    toast('Message dispatched to 24/7 Ride Command. Concierge response in ~15 mins.');
-    setName('');
-    setPhone('');
-    setEmail('');
-    setMessage('');
+    setSubmitting(true);
+    setSubmitError('');
+    setCreatedTicket(null);
+    try {
+      const res = await api.post('/support/tickets', {
+        contactName: name.trim(),
+        contactPhone: phone.trim() || undefined,
+        contactEmail: email.trim(),
+        category: subject,
+        subject,
+        message: message.trim(),
+      });
+      const ticket = res?.ticket || res;
+      setCreatedTicket(ticket);
+      toast(`Support ticket ${ticket?.id ? ticket.id.slice(0, 8) : ''} saved in support queue.`);
+      setName('');
+      setPhone('');
+      setEmail('');
+      setMessage('');
+    } catch (err) {
+      setSubmitError(
+        err?.message ||
+          'Support inbox is currently unavailable. Please call our direct desk instead of retrying blindly.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -98,6 +124,16 @@ export default function Contact() {
                   </div>
 
                   <form id="contact-form" className="contact-master-form" onSubmit={handleSubmit}>
+                    {submitError && (
+                      <div role="alert" style={{ padding: '10px 14px', borderRadius: '10px', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)', color: '#fca5a5', fontSize: '13px', marginBottom: '12px' }}>
+                        {submitError}
+                      </div>
+                    )}
+                    {createdTicket && (
+                      <div role="status" style={{ padding: '10px 14px', borderRadius: '10px', background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.35)', color: '#86efac', fontSize: '13px', marginBottom: '12px' }}>
+                        Ticket logged (Ref: <strong>{createdTicket.id || 'SAVED'}</strong>). Status: <strong>{createdTicket.status || 'OPEN'}</strong>.
+                      </div>
+                    )}
                     {/* Row 1: Full Name & Contact Number */}
                     <div className="contact-form-double-row">
                       <div className="contact-field-wrap">
@@ -206,8 +242,8 @@ export default function Contact() {
                     </div>
 
                     {/* Primary Submit Button */}
-                    <button className="contact-send-gold-btn" type="submit">
-                      <span className="send-icon">✈</span> Send Message →
+                    <button className="contact-send-gold-btn" type="submit" disabled={submitting}>
+                      <span className="send-icon">✈</span> {submitting ? 'Submitting Ticket...' : 'Send Message →'}
                     </button>
 
                     {/* Security Footnote */}

@@ -5,6 +5,11 @@ node_modules/
 .env
 .env.*
 !.env.example
+.private_vault/
+server/.private_vault/
+
+# Distributable zips
+RYVON-*.zip
 
 # OS files
 .DS_Store

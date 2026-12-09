@@ -20,7 +20,7 @@ export default function Booking() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { money } = useCurrency();
-  const { user, token, login } = useAuth();
+  const { user, isAuthenticated } = useAuth();
   const { openModal } = useModal();
   const { toast } = useToast();
   const { addBooking } = useBookings();
@@ -207,6 +207,22 @@ export default function Booking() {
   const [couponInput, setCouponInput] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [bookingError, setBookingError] = useState('');
+  const [paymentConfig, setPaymentConfig] = useState({ enabled: false, provider: 'none', mode: 'disabled' });
+  const [termsData, setTermsData] = useState(null);
+  const [acceptAgreement, setAcceptAgreement] = useState(false);
+  const [showFullTerms, setShowFullTerms] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api.get('/payments/config')
+      .then((res) => { if (active && res) setPaymentConfig(res); })
+      .catch(() => {});
+    api.get('/bookings/terms/current')
+      .then((res) => { if (active && res?.terms) setTermsData(res.terms); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   // Financial calculations
   const baseRental = bike.price * duration;
@@ -229,12 +245,76 @@ export default function Booking() {
     }
   };
 
+  const handleCompletePaymentForBooking = async (bookingRecord) => {
+    if (!bookingRecord?.id) return;
+    if (!paymentConfig?.enabled) {
+      toast('Online payment gateway is disabled in this environment (Payment: PENDING).');
+      return;
+    }
+    try {
+      const orderRes = await api.post('/payments/orders', { bookingId: bookingRecord.id, includeDeposit: false });
+      if (orderRes?.alreadyPaid) {
+        setConfirmedBooking((prev) => ({ ...prev, paymentStatus: 'PAID' }));
+        return;
+      }
+      if (orderRes?.provider === 'sandbox' && orderRes?.providerOrderId) {
+        const verifyRes = await api.post('/payments/verify', {
+          bookingId: bookingRecord.id,
+          providerOrderId: orderRes.providerOrderId,
+          providerPaymentId: `sbx_pay_${Date.now()}`,
+          signature: `sbx_sig_${orderRes.providerOrderId}`,
+        });
+        if (verifyRes?.verified) {
+          const updated = {
+            ...bookingRecord,
+            paymentStatus: 'PAID',
+            operationalStatus: 'PENDING_OPERATOR_APPROVAL',
+          };
+          setConfirmedBooking(updated);
+          addBooking(updated);
+          toast('Sandbox test payment captured. Booking forwarded to operator review.');
+        }
+      } else if (orderRes?.provider === 'razorpay' && window.Razorpay && orderRes?.clientConfig?.keyId) {
+        const rzp = new window.Razorpay({
+          key: orderRes.clientConfig.keyId,
+          amount: orderRes.clientConfig.amountPaise,
+          currency: 'INR',
+          order_id: orderRes.providerOrderId,
+          name: 'RYVON Motorcycle Rentals',
+          description: `Booking ${bookingRecord.id}`,
+          handler: async (resp) => {
+            const verifyRes = await api.post('/payments/verify', {
+              bookingId: bookingRecord.id,
+              providerOrderId: resp.razorpay_order_id,
+              providerPaymentId: resp.razorpay_payment_id,
+              signature: resp.razorpay_signature,
+            });
+            if (verifyRes?.verified) {
+              const updated = {
+                ...bookingRecord,
+                paymentStatus: 'PAID',
+                operationalStatus: 'PENDING_OPERATOR_APPROVAL',
+              };
+              setConfirmedBooking(updated);
+              addBooking(updated);
+              toast('Payment verified! Booking awaiting operator approval.');
+            }
+          },
+        });
+        rzp.open();
+      } else {
+        toast('Payment order created; complete payment using configured checkout widget.');
+      }
+    } catch (payErr) {
+      toast(`⚠️ ${payErr.message || 'Payment could not be started.'}`);
+    }
+  };
+
   const handleBookingSubmit = async (e) => {
     if (e) e.preventDefault();
-
     if (isSubmitting) return;
+    setBookingError('');
 
-    // Re-validate dates before final submission
     const finalDateCheck = validateBookingDates(startDate, endDate);
     if (!finalDateCheck.isValid) {
       toast(finalDateCheck.error || 'Please select valid rental dates before submitting.');
@@ -242,9 +322,7 @@ export default function Booking() {
       return;
     }
 
-    // STRICT AUTHENTICATION REQUIREMENT BEFORE BOOKING CONFIRMATION
-    // Never allow guest bookings, fake users, or dummy rider fallbacks.
-    if (!user || !token) {
+    if (!isAuthenticated || !user) {
       const pendingBooking = {
         bikeId: bike.id,
         startDate,
@@ -267,7 +345,11 @@ export default function Booking() {
       return;
     }
 
-    const effectiveUser = user;
+    if (!acceptAgreement) {
+      setBookingError('Please read and accept the Rental Agreement terms before submitting your booking request.');
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
@@ -282,102 +364,49 @@ export default function Booking() {
         source: destParam ? `Expedition: ${destParam}` : 'RYVON Fleet Direct',
         paymentMode,
         extras: extraIds,
-        couponCode: appliedCoupon || undefined
+        couponCode: appliedCoupon || undefined,
+        acceptAgreement: true,
+        agreementVersion: termsData?.version || undefined,
       };
 
-      const createdId = `RDS-2026-${Math.floor(100000 + Math.random() * 900000)}`;
+      const apiRes = await api.post('/bookings', payload);
+      const created = apiRes?.booking || apiRes;
+      if (!created || !created.id) {
+        throw new Error('Booking service returned an unexpected response.');
+      }
+
       const bikeImageUri = getBikeImage(bike);
-
-      // Determine real-time booking status based on rental dates
-      let computedStatus = 'Upcoming';
-      if (startDate <= today && endDate >= today) {
-        computedStatus = 'Active';
-      } else if (endDate < today) {
-        computedStatus = 'Completed';
-      }
-
-      let created = null;
-      try {
-        const apiRes = await api.post('/bookings', payload);
-        created = apiRes?.booking || apiRes;
-      } catch (apiErr) {
-        console.warn('Backend server in local fallback mode, using guaranteed confirmed reservation:', apiErr);
-      }
-
-      // Complete unified reservation payload with both existing & standard schema properties
       const finalBookingRecord = {
-        id: (created && created.id) || createdId,
-        bookingId: (created && created.id) || createdId,
-        userId: effectiveUser.id || effectiveUser.email || 'rider-self',
-
-        // Exact motorcycle identity
-        bikeId: bike.id,
-        bikeName: bike.name,
-        brand: bike.brand || 'RYVON Fleet',
-        category: bike.type || 'Adventure',
-        bikeCategory: bike.type || 'Adventure',
+        ...created,
+        bookingId: created.id,
         bikeImage: bikeImageUri,
         imageUrl: bikeImageUri,
-        bikeImgFile: bike.imgFile,
-        pricePerDay: bike.price,
-        dailyRate: bike.price,
-        engineCapacity: bike.engine,
-        bikeEngine: bike.engine,
-        horsepower: bike.power,
-        bikePower: bike.power,
+        brand: bike.brand || 'RYVON Fleet',
         transmission: bike.transmission || 'Manual',
-        deposit: bike.deposit,
         rating: bike.rating,
-
-        // Schedules & Locations
-        pickupLocation: pickupHub,
-        pickupCity: pickupHub,
-        destination: destParam || `${bike.name} Expedition`,
-        destCity: destParam || `${bike.name} Expedition`,
-        pickupDate: startDate,
-        startDate: startDate,
-        returnDate: endDate,
-        endDate: endDate,
-        pickupTime: timeslot,
+        pickupLocation: created.pickupCity || pickupHub,
+        pickupCity: created.pickupCity || pickupHub,
+        destCity: created.destCity || destParam || `${bike.name} Expedition`,
+        pickupDate: created.startDate || startDate,
+        returnDate: created.endDate || endDate,
         returnTime: '06:00 PM',
-        duration: duration,
-
-        // Options, extras & financials
         extras: selectedExtrasObjects,
-        extrasTotal,
-        rental: baseRental,
-        discount: discountAmount,
-        couponCode: appliedCoupon || null,
-        sanitization,
-        gst,
-        total: totalPayable,
-        totalAmount: totalPayable,
-
-        // Payment & Status
         paymentMethod: paymentMode,
-        paymentMode: paymentMode,
-        paymentStatus: 'Paid online',
-        status: (created && created.status) || computedStatus,
-        bookingStatus: (created && created.status) || computedStatus,
-
-        // Metadata
-        source: destParam ? `Expedition: ${destParam}` : 'RYVON Fleet Direct',
-        bookingDate: today,
-        createdAt: new Date().toISOString(),
-        userModified: true
+        paymentStatus: created.paymentStatus || 'PENDING',
+        operationalStatus: created.operationalStatus || 'PENDING_ELIGIBILITY',
       };
 
-      // Persist in shared BookingContext & localStorage under authenticated user
       addBooking(finalBookingRecord);
       sessionStorage.removeItem('ryvon-pending-booking');
 
       setConfirmedBooking(finalBookingRecord);
       setCurrentStep('confirmation');
       window.scrollTo({ top: 0, behavior: 'smooth' });
-      toast(`🚀 Booking Confirmed! Reference #${finalBookingRecord.id}`);
+      toast(`Booking hold created (${finalBookingRecord.id}) — Status: ${finalBookingRecord.operationalStatus}`);
     } catch (err) {
       console.error('Booking failed:', err);
-      toast(`⚠️ ${err.message || 'Booking reservation failed'}`);
+      setBookingError(err.message || 'Unable to create booking request. Please try again.');
+      toast(`⚠️ ${err.message || 'Booking request failed'}`);
     } finally {
       setIsSubmitting(false);
     }
@@ -439,11 +468,19 @@ export default function Booking() {
                 <div className="conf-header-text">
                   <div className="conf-status-pill">
                     <span className="conf-live-dot"></span>
-                    <span>BOOKING CONFIRMED &amp; RESERVATION LOCKED</span>
+                    <span>
+                      {b.paymentStatus === 'PAID' && b.operationalStatus === 'CONFIRMED'
+                        ? 'BOOKING CONFIRMED & APPROVED'
+                        : `HOLD LOGGED · ${(b.operationalStatus || 'PENDING_ELIGIBILITY').replace(/_/g, ' ')}`}
+                    </span>
                   </div>
-                  <h1 className="conf-title">Your Ride is Ready for the Road</h1>
+                  <h1 className="conf-title">
+                    {b.operationalStatus === 'CONFIRMED' ? 'Your Ride is Approved for Pickup' : 'Booking Request & Temporary Hold Recorded'}
+                  </h1>
                   <p className="conf-subtitle">
-                    We've reserved your machine at the base hub and prepared your expedition telematics package.
+                    {b.holdExpiresAt
+                      ? `Inventory unit${b.assetRegistration ? ` (${b.assetRegistration})` : ''} held until ${new Date(b.holdExpiresAt).toLocaleString()}. Complete eligibility verification, payment, and staff approval before pickup.`
+                      : 'Review your reservation details, eligibility status, and handover checklist requirements below.'}
                   </p>
                 </div>
                 <div className="conf-ref-card">
@@ -461,7 +498,9 @@ export default function Booking() {
                       📋 Copy
                     </button>
                   </div>
-                  <span className="conf-ref-time">Instant Keyless Pass Authorized</span>
+                  <span className="conf-ref-time">
+                    {b.operationalStatus === 'CONFIRMED' ? 'Operator Cleared' : 'In-Person Document Check Required at Pickup'}
+                  </span>
                 </div>
               </div>
 
@@ -491,8 +530,8 @@ export default function Booking() {
                       <div className="conf-bike-specs-quad">
                         <div className="conf-spec-pill"><span>Engine</span><strong>{b.bikeEngine || bike.engine}</strong></div>
                         <div className="conf-spec-pill"><span>Power</span><strong>{b.bikePower || bike.power}</strong></div>
-                        <div className="conf-spec-pill"><span>Inspection</span><strong style={{ color: 'var(--emerald, #10b981)' }}>32-Point Verified</strong></div>
-                        <div className="conf-spec-pill"><span>Key Code</span><strong style={{ fontFamily: 'var(--font-mono)' }}>Instant App Unlock</strong></div>
+                        <div className="conf-spec-pill"><span>Assigned Unit</span><strong>{b.assetRegistration || 'Pending Hub Unit'}</strong></div>
+                        <div className="conf-spec-pill"><span>Agreement</span><strong>{b.agreementVersion || termsData?.version || 'Accepted'}</strong></div>
                       </div>
                     </div>
                   </div>
@@ -501,18 +540,18 @@ export default function Booking() {
                     <div className="conf-route-banner">
                       <div className="conf-route-icon">🏔️</div>
                       <div className="conf-route-text">
-                        <span className="conf-route-label">EXPEDITION DESTINATION &amp; ROUTE</span>
+                        <span className="conf-route-label">STATIC ROUTE OVERVIEW</span>
                         <strong className="conf-route-name">{b.destCity}</strong>
-                        <span className="conf-route-meta">Pre-loaded GPS waypoints &amp; telemetry advisory active</span>
+                        <span className="conf-route-meta">Static corridor preview only — check live traffic &amp; weather externally before departure</span>
                       </div>
                     </div>
                   )}
 
                   <div className="conf-advisory-box">
-                    <div className="advisory-icon">⚡</div>
+                    <div className="advisory-icon">🪪</div>
                     <div className="advisory-body">
-                      <strong>Digital Key &amp; Handover Guidelines</strong>
-                      <p>Your vehicle digital unlock pass and base hub bay assignment will activate 15 minutes before scheduled pickup. Please carry your original driving licence and valid Government ID.</p>
+                      <strong>Handover &amp; Original Document Check</strong>
+                      <p>Bring your original physical driving licence (and passport/IDP if applicable). Hub staff will complete the pre-handover odometer, fuel, and damage checklist before releasing keys.</p>
                     </div>
                   </div>
                 </div>
@@ -531,12 +570,12 @@ export default function Booking() {
                       <div className="conf-tele-item">
                         <span className="conf-tele-lbl">RETURN DATE &amp; TIME</span>
                         <strong className="conf-tele-val">{b.endDate} • 06:00 PM</strong>
-                        <small className="conf-tele-sub">Hub Return &amp; Escrow Release</small>
+                        <small className="conf-tele-sub">Hub Return Checklist &amp; Deposit Settlement</small>
                       </div>
                       <div className="conf-tele-item">
                         <span className="conf-tele-lbl">EXPEDITION DURATION</span>
                         <strong className="conf-tele-val highlight">{b.duration} DAY{b.duration === 1 ? '' : 'S'}</strong>
-                        <small className="conf-tele-sub">Unlimited Riding KMs</small>
+                        <small className="conf-tele-sub">Scheduled Rental Window</small>
                       </div>
                       <div className="conf-tele-item">
                         <span className="conf-tele-lbl">PICKUP HUB STATION</span>
@@ -551,7 +590,7 @@ export default function Booking() {
                     <div className="conf-extras-header">
                       <h3 className="conf-section-heading" style={{ margin: 0 }}>🛡️ Selected Gear &amp; Inclusions</h3>
                       <span className="badge" style={{ background: 'rgba(16,185,129,0.15)', color: '#10b981', fontWeight: 700 }}>
-                        {extrasList.length} Item{extrasList.length === 1 ? '' : 's'} Equipped
+                        {extrasList.length} Item{extrasList.length === 1 ? '' : 's'} Selected
                       </span>
                     </div>
                     <div className="conf-extras-list">
@@ -562,7 +601,7 @@ export default function Booking() {
                             <strong>{item.name}</strong>
                             <span className="conf-extra-rate">{item.price === 0 ? 'Included Free' : `+${money(item.price)}/day`}</span>
                           </div>
-                          <span className="conf-extra-status">✓ Equipped</span>
+                          <span className="conf-extra-status">Selected</span>
                         </div>
                       ))}
                     </div>
@@ -571,9 +610,31 @@ export default function Booking() {
                   {/* Receipt */}
                   <div className="conf-receipt-card">
                     <div className="conf-receipt-header">
-                      <h3 className="conf-section-heading" style={{ margin: 0 }}>💳 Payment &amp; Escrow Statement</h3>
-                      <span className="conf-pay-status-badge">✓ Paid online</span>
+                      <h3 className="conf-section-heading" style={{ margin: 0 }}>💳 Payment &amp; Deposit Statement</h3>
+                      <span
+                        className="conf-pay-status-badge"
+                        style={b.paymentStatus === 'PAID' ? undefined : { background: 'rgba(245,158,11,0.16)', color: '#fbbf24', borderColor: 'rgba(245,158,11,0.35)' }}
+                      >
+                        {b.paymentStatus === 'PAID' ? '✓ Payment Captured' : `Payment: ${b.paymentStatus || 'PENDING'}`}
+                      </span>
                     </div>
+
+                    {b.paymentStatus !== 'PAID' && (
+                      <div style={{ margin: '10px 0 12px', padding: '10px 12px', borderRadius: '10px', border: '1px solid rgba(245,158,11,0.3)', background: 'rgba(245,158,11,0.08)', fontSize: '12.5px' }}>
+                        {paymentConfig?.enabled ? (
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                            <span>Payment not yet processed ({paymentConfig.provider} {paymentConfig.mode}).</span>
+                            <button type="button" className="btn btn-primary btn-sm" onClick={() => handleCompletePaymentForBooking(b)}>
+                              Complete Payment ({money(b.total || totalPayable)})
+                            </button>
+                          </div>
+                        ) : (
+                          <span>
+                            <strong>Payment not processed:</strong> Online payment provider is not configured on this server. Your booking hold remains in <code>PENDING</code> payment state until configured or settled cleanly via an active provider.
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     <div className="conf-receipt-lines">
                       <div className="conf-line">
@@ -598,18 +659,18 @@ export default function Booking() {
                       </div>
                       <div className="conf-line conf-grand-total">
                         <div>
-                          <span className="conf-total-label">Total Amount Paid</span>
+                          <span className="conf-total-label">Total Payable</span>
                           <small style={{ display: 'block', fontSize: '11px', color: 'var(--ink-soft)', fontWeight: 'normal' }}>
-                            Via {b.paymentMode || 'Instant UPI'} (Encrypted)
+                            Mode: {b.paymentMode || 'Instant UPI'} • Status: {b.paymentStatus || 'PENDING'}
                           </small>
                         </div>
                         <span className="conf-total-val">{money(b.total || totalPayable)}</span>
                       </div>
                       <div className="conf-deposit-banner">
                         <div>
-                          <strong>Refundable Security Deposit: {money(b.deposit || bike.deposit)}</strong>
-                          <small style={{ display: 'block', color: 'var(--emerald, #10b981)', fontWeight: 700 }}>
-                            100% Escrow Refund to original payment method in 24 hours of return
+                          <strong>Security Deposit Requirement: {money(b.deposit || bike.deposit)}</strong>
+                          <small style={{ display: 'block', color: 'var(--ink-soft)' }}>
+                            Refundable subject to clean return checklist &amp; traffic/damage reconciliation via configured provider timelines.
                           </small>
                         </div>
                       </div>
@@ -622,7 +683,10 @@ export default function Booking() {
               <div className="conf-actions-suite">
                 <Link to="/booking-history" className="btn btn-primary btn-conf-cta">
                   <span>🏍️ View My Journey</span>
-                  <span style={{ fontSize: '11px', opacity: 0.85 }}>Live countdown &amp; telemetry</span>
+                  <span style={{ fontSize: '11px', opacity: 0.85 }}>Booking status &amp; checklist</span>
+                </Link>
+                <Link to="/profile" className="btn btn-outline btn-conf-cta">
+                  <span>🪪 Verify Driving Licence</span>
                 </Link>
                 <button
                   type="button"
@@ -1027,23 +1091,28 @@ export default function Booking() {
                   <div className="policy-badge-box">
                     <div className="policy-card">
                       <span>🛡️</span>
-                      <strong>100% Refundable Deposit</strong>
-                      <small>Released in 24 hours</small>
+                      <strong>Refundable Deposit</strong>
+                      <small>Subject to return inspection</small>
                     </div>
                     <div className="policy-card">
                       <span>🔄</span>
-                      <strong>Free Cancellation</strong>
-                      <small>Up to 24h prior</small>
+                      <strong>Pre-Pickup Cancel</strong>
+                      <small>Refunds per provider rules</small>
                     </div>
                     <div className="policy-card">
-                      <span>⚡</span>
-                      <strong>Keyless Unlock</strong>
-                      <small>Instant app pickup</small>
+                      <span>🪪</span>
+                      <strong>Licence Check</strong>
+                      <small>Verified &amp; in-person ID required</small>
                     </div>
                   </div>
 
                   <div className="form-control full" style={{ marginTop: '12px' }}>
-                    <label>Choose Encrypted Payment Mode</label>
+                    <label>Select Preferred Payment Mode</label>
+                    {!paymentConfig.enabled && (
+                      <div style={{ marginBottom: '10px', padding: '10px 12px', borderRadius: '10px', background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.3)', fontSize: '12.5px' }}>
+                        <strong>Online payment gateway disabled:</strong> {paymentConfig.reason || 'Payment provider credentials are not configured.'} Creating this reservation will place an expiring inventory hold (Payment: <code>PENDING</code>) without charging your card/UPI.
+                      </div>
+                    )}
                     <div className="payment-options">
                       <label className="payment-option">
                         <input
@@ -1072,15 +1141,64 @@ export default function Booking() {
                         />
                         Net Banking
                       </label>
+                      <label className="payment-option">
+                        <input
+                          type="radio"
+                          name="pay"
+                          checked={paymentMode === 'Pay at Hub'}
+                          onChange={() => setPaymentMode('Pay at Hub')}
+                        />
+                        Pay at Hub
+                      </label>
                     </div>
                   </div>
+
+                  <div style={{ marginTop: '14px', padding: '12px 14px', borderRadius: '10px', border: '1px solid var(--line)', background: 'rgba(255,255,255,0.02)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '8px' }}>
+                      <strong style={{ fontSize: '13px' }}>
+                        {termsData?.title || 'RYVON Rental Agreement'} ({termsData?.version || 'v2026.1'})
+                      </strong>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={() => setShowFullTerms(!showFullTerms)}
+                      >
+                        {showFullTerms ? 'Hide Full Terms' : 'Read Full Terms'}
+                      </button>
+                    </div>
+                    <p className="muted" style={{ fontSize: '12px', margin: '0 0 8px' }}>
+                      {termsData?.summary || 'Includes refundable security deposit terms, cancellation & damage reconciliation policy, and mandatory physical licence/ID verification prior to pickup.'}
+                    </p>
+                    {showFullTerms && termsData?.termsText && (
+                      <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: '11.5px', lineHeight: 1.5, maxHeight: '180px', overflowY: 'auto', padding: '10px', borderRadius: '8px', background: 'var(--bg-soft)', border: '1px solid var(--line)', marginBottom: '10px' }}>
+                        {termsData.termsText}
+                      </pre>
+                    )}
+                    <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '12.5px', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={acceptAgreement}
+                        onChange={(e) => setAcceptAgreement(e.target.checked)}
+                        style={{ marginTop: '3px' }}
+                      />
+                      <span>
+                        I accept the Rental Agreement ({termsData?.version || 'v2026.1'}), deposit/damage policy, and confirm my driving licence &amp; original documents will be verified prior to vehicle release.
+                      </span>
+                    </label>
+                  </div>
+
+                  {bookingError && (
+                    <div role="alert" style={{ marginTop: '12px', padding: '10px 14px', borderRadius: '10px', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)', color: '#fca5a5', fontSize: '13px' }}>
+                      {bookingError}
+                    </div>
+                  )}
 
                   <div style={{ marginTop: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <button className="btn btn-outline" type="button" onClick={() => setCurrentStep(2)}>
                       ← Back to Extras
                     </button>
                     <button className="btn btn-primary" type="submit" disabled={isSubmitting}>
-                      {isSubmitting ? 'Confirming Reservation...' : 'Confirm & Pay Reservation →'}
+                      {isSubmitting ? 'Creating Booking Hold...' : paymentConfig.enabled ? 'Confirm & Proceed to Payment →' : 'Place Booking Request (Hold) →'}
                     </button>
                   </div>
                 </div>
@@ -1157,7 +1275,7 @@ export default function Booking() {
 
               <div className="deposit-disclosure">
                 <span>Refundable Deposit: <strong>{money(bike.deposit)}</strong></span>
-                <small style={{ color: 'var(--emerald, #10b981)' }}>100% Refundable in 24h</small>
+                <small style={{ color: 'var(--ink-soft)' }}>Released subject to return inspection &amp; provider timeline</small>
               </div>
             </aside>
           </div>

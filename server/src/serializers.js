@@ -31,16 +31,31 @@ function serializeUser(u) {
     id: u.id,
     name: u.name,
     email: u.email,
+    role: u.role || 'RIDER',
     phone: u.phone,
     licenseNumber: u.licenseNumber,
+    location: u.location || null,
+    gender: u.gender || null,
+    emergencyName: u.emergencyName || null,
+    emergencyRelation: u.emergencyRelation || null,
+    emergencyPhone: u.emergencyPhone || null,
+    notifySms: Boolean(u.notifySms),
+    notifyEmail: u.notifyEmail !== undefined ? Boolean(u.notifyEmail) : true,
     avatar: u.avatar,
+    emailVerified: Boolean(u.emailVerified),
+    emailVerifiedAt: u.emailVerifiedAt ? u.emailVerifiedAt.toISOString() : null,
+    phoneVerified: Boolean(u.phoneVerified),
+    phoneVerifiedAt: u.phoneVerifiedAt ? u.phoneVerifiedAt.toISOString() : null,
+    mfaEnabled: Boolean(u.mfaEnabled),
     createdAt: u.createdAt.toISOString(),
   };
 }
 
 /** Upcoming / Active / Completed are derived from dates; only CONFIRMED / CANCELLED are stored. */
 function derivedStatus(booking, today = todayString(config.timezone)) {
-  if (booking.status === 'CANCELLED') return 'Cancelled';
+  if (booking.status === 'CANCELLED' || booking.operationalStatus === 'CANCELLED') return 'Cancelled';
+  if (booking.operationalStatus === 'REJECTED') return 'Rejected';
+  if (booking.operationalStatus === 'HOLD_EXPIRED') return 'Expired';
   const start = formatDateOnly(booking.startDate);
   const end = formatDateOnly(booking.endDate);
   if (start > today) return 'Upcoming';
@@ -53,7 +68,11 @@ function serializeBooking(b, today) {
   return {
     id: b.id,
     status: derivedStatus(b, today),
+    operationalStatus: b.operationalStatus || 'PENDING_ELIGIBILITY',
+    holdExpiresAt: b.holdExpiresAt ? b.holdExpiresAt.toISOString() : null,
     bikeId: b.bikeId,
+    assetId: b.assetId || null,
+    assetRegistration: b.asset ? b.asset.registrationNumber : null,
     bikeName: b.bike ? b.bike.name : undefined,
     bikeCategory: b.bike ? b.bike.type : undefined,
     bikeEngine: b.bike ? b.bike.engine : undefined,
@@ -77,7 +96,11 @@ function serializeBooking(b, today) {
     total: b.totalAmount,
     deposit: b.depositAmount,
     paymentMode: b.paymentMode,
-    paymentStatus: b.paymentStatus, // PENDING: no payment gateway is integrated
+    paymentStatus: b.paymentStatus,
+    agreementVersion: b.agreementAcceptance ? b.agreementAcceptance.version : null,
+    agreementAcceptedAt: b.agreementAcceptance ? b.agreementAcceptance.acceptedAt.toISOString() : null,
+    rejectedReason: b.rejectedReason || null,
+    cancellationReason: b.cancellationReason || null,
     bookingDate: formatDateOnly(b.createdAt),
     createdAt: b.createdAt.toISOString(),
     cancelledAt: b.cancelledAt ? b.cancelledAt.toISOString() : null,

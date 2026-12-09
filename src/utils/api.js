@@ -7,104 +7,88 @@ const API_BASE_URL = (
   '/api'
 ).replace(/\/+$/, '');
 
-const IS_LOCAL_DEV =
-  (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.DEV) ||
-  (typeof window !== 'undefined' &&
-    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'));
-
-const DIRECT_BACKEND_URL = 'http://localhost:3000/api';
-
 export const AUTH_USER_KEY = 'ryvon-auth-user';
 export const AUTH_TOKEN_KEY = 'ryvon-auth-token';
 
-export const getAuthToken = () => {
-  try {
-    return sessionStorage.getItem(AUTH_TOKEN_KEY) || localStorage.getItem(AUTH_TOKEN_KEY);
-  } catch (e) {
-    return null;
+// Memory-only CSRF state (session cookies are HttpOnly; never persisted in localStorage)
+let memoryCsrfToken = null;
+
+export const getCookie = (name) => {
+  if (typeof document === 'undefined' || !document.cookie) return null;
+  const parts = document.cookie.split(';');
+  for (const part of parts) {
+    const [k, ...rest] = part.trim().split('=');
+    if (k === name) return decodeURIComponent(rest.join('='));
   }
+  return null;
 };
 
-export const saveAuthToken = (token, rememberMe = true) => {
-  if (!token) return;
-  if (rememberMe) {
-    localStorage.setItem(AUTH_TOKEN_KEY, token);
-    sessionStorage.removeItem(AUTH_TOKEN_KEY);
-  } else {
-    sessionStorage.setItem(AUTH_TOKEN_KEY, token);
-    localStorage.removeItem(AUTH_TOKEN_KEY);
-  }
+export const setCsrfToken = (token) => {
+  if (token) memoryCsrfToken = token;
 };
+
+export const getCsrfToken = () => getCookie('ryvon_csrf') || memoryCsrfToken;
+
+// Legacy exports kept safe: never store long-lived bearer tokens in localStorage/sessionStorage.
+export const getAuthToken = () => null;
+export const saveAuthToken = () => {};
 
 export const clearAuthStorage = () => {
+  memoryCsrfToken = null;
   try {
     localStorage.removeItem(AUTH_USER_KEY);
     sessionStorage.removeItem(AUTH_USER_KEY);
     localStorage.removeItem(AUTH_TOKEN_KEY);
     sessionStorage.removeItem(AUTH_TOKEN_KEY);
-  } catch (e) {}
+  } catch {
+    // ignore storage access issues
+  }
 };
 
 export const api = {
   async request(endpoint, options = {}) {
-    const token = getAuthToken();
+    const method = (options.method || 'GET').toUpperCase();
     const headers = {
       'Content-Type': 'application/json',
-      ...(options.headers || {})
+      ...(options.headers || {}),
     };
-    if (token) headers['Authorization'] = `Bearer ${token}`;
 
-    let res;
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+      const csrf = getCsrfToken();
+      if (csrf) headers['X-CSRF-Token'] = csrf;
+    }
+
+    const fetchOpts = {
+      ...options,
+      method,
+      headers,
+      credentials: 'include',
+    };
+
     const url = `${API_BASE_URL}${endpoint}`;
-
+    let res;
     try {
-      res = await fetch(url, { ...options, headers });
-    } catch (networkErr) {
-      // Only fall back to localhost:3000 during local development
-      if (IS_LOCAL_DEV && !API_BASE_URL.includes(':3000')) {
-        try {
-          res = await fetch(`${DIRECT_BACKEND_URL}${endpoint}`, { ...options, headers });
-        } catch (directErr) {
-          const err = new Error('Unable to connect to RYVON backend server. Please verify backend is running on port 3000.');
-          err.isNetworkError = true;
-          throw err;
-        }
-      } else {
-        const err = new Error('Unable to connect to RYVON backend service. Please try again shortly.');
-        err.isNetworkError = true;
-        throw err;
-      }
+      res = await fetch(url, fetchOpts);
+    } catch {
+      const err = new Error('Unable to connect to RYVON API service. Please verify the backend server is running.');
+      err.isNetworkError = true;
+      throw err;
     }
 
     let json = null;
     try {
       const text = await res.text();
-      json = JSON.parse(text);
-    } catch (e) {
+      json = text ? JSON.parse(text) : null;
+    } catch {
       json = null;
     }
 
-    // Check if proxy returned backend offline or bad gateway
     const isGatewayDown =
       json?.error?.code === 'BACKEND_OFFLINE' ||
-      (!res.ok && (res.status === 502 || res.status === 503 || res.status === 504));
+      (!res.ok && (res.status === 502 || res.status === 503 || res.status === 504) && !json?.error?.code);
     if (isGatewayDown) {
-      if (IS_LOCAL_DEV && !url.includes(':3000')) {
-        try {
-          const directRes = await fetch(`${DIRECT_BACKEND_URL}${endpoint}`, { ...options, headers });
-          if (directRes.ok) {
-            const directJson = await directRes.json().catch(() => null);
-            return directJson?.data !== undefined ? directJson.data : directJson;
-          }
-        } catch (e) {
-          // Direct also failed
-        }
-      }
       const err = new Error(
-        json?.error?.message ||
-          (IS_LOCAL_DEV
-            ? 'Unable to connect to the backend server. Please verify the backend is running on port 3000.'
-            : 'Backend service is temporarily unavailable. Please try again shortly.')
+        json?.error?.message || 'Backend service is temporarily unavailable. Please try again shortly.'
       );
       err.isNetworkError = true;
       err.status = res.status;
@@ -118,7 +102,7 @@ export const api = {
         if (res.status === 500) {
           message = 'Server encountered an unexpected error. Please try again.';
         } else if (res.status === 503) {
-          message = 'Database service is temporarily unavailable. Please try again shortly.';
+          message = 'Service is temporarily unavailable. Please try again shortly.';
         } else {
           message = `Request failed (${res.status})`;
         }
@@ -127,14 +111,21 @@ export const api = {
       err.status = res.status;
       err.code = json?.error?.code;
       err.details = json?.error?.details;
+      err.requestId = json?.error?.requestId;
       throw err;
     }
 
-    return json?.data !== undefined ? json.data : json;
+    const payload = json?.data !== undefined ? json.data : json;
+    if (payload && typeof payload === 'object' && payload.csrfToken) {
+      setCsrfToken(payload.csrfToken);
+    }
+    return payload;
   },
   get(endpoint, options) { return this.request(endpoint, { ...options, method: 'GET' }); },
-  post(endpoint, body, options) { return this.request(endpoint, { ...options, method: 'POST', body: JSON.stringify(body) }); },
-  patch(endpoint, body, options) { return this.request(endpoint, { ...options, method: 'PATCH', body: JSON.stringify(body) }); }
+  post(endpoint, body, options) { return this.request(endpoint, { ...options, method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }); },
+  patch(endpoint, body, options) { return this.request(endpoint, { ...options, method: 'PATCH', body: body === undefined ? undefined : JSON.stringify(body) }); },
+  put(endpoint, body, options) { return this.request(endpoint, { ...options, method: 'PUT', body: body === undefined ? undefined : JSON.stringify(body) }); },
+  delete(endpoint, options) { return this.request(endpoint, { ...options, method: 'DELETE' }); },
 };
 
 export default api;

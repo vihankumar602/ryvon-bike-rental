@@ -6,7 +6,7 @@ import { useCurrency } from '../context/CurrencyContext';
 import { useToast } from '../context/ToastContext';
 import { useBookings } from '../context/BookingContext';
 import { useAuth } from '../context/AuthContext';
-import { bikes, getBikeImage } from '../data/bikes';
+import { bikes } from '../data/bikes';
 import { resolveJourneyBikeImage } from '../utils/journeyImageResolver';
 
 export { resolveJourneyBikeImage };
@@ -52,7 +52,7 @@ export const getBookingTimingInfo = (booking, now = new Date()) => {
     return {
       state: 'COMPLETED',
       label: 'JOURNEY COMPLETED',
-      sublabel: 'Telemetry Verified · 100% Escrow Released'
+      sublabel: 'Return Checklist Logged'
     };
   }
 
@@ -71,8 +71,8 @@ export const getBookingTimingInfo = (booking, now = new Date()) => {
 
     return {
       state: 'ACTIVE',
-      label: 'RIDE IN PROGRESS',
-      sublabel: 'Telemetry Stream Active · GPS Connected',
+      label: 'RENTAL WINDOW ACTIVE',
+      sublabel: `Status: ${booking.operationalStatus || 'Active'} · Static Schedule`,
       days: String(days).padStart(2, '0'),
       hours: String(hours).padStart(2, '0'),
       mins: String(mins).padStart(2, '0'),
@@ -372,12 +372,12 @@ export default function BookingHistory() {
 
   const handleRouteTelemetry = (b) => {
     if (!b) return;
-    toast(`🛰️ Live Expedition Telemetry: GPS Stream Active, 4G Uplink, Station Ping: 18ms for #${b.id}`);
+    openModal('journeyDetail', { bookingId: b.id, booking: b });
   };
 
   const handleSOSDispatch = (b) => {
     if (!b) return;
-    toast(`🚨 24/7 Concierge & Roadside SOS dispatch alerted for booking #${b.id} at ${b.pickupCity || 'Bengaluru Hub'}.`);
+    openModal('sosEmergency', { activeBooking: b });
   };
 
   const handleDeleteBooking = (b) => {
@@ -887,7 +887,7 @@ export default function BookingHistory() {
                       className="btn-featured-sos"
                       onClick={() => handleSOSDispatch(featured)}
                     >
-                      <span className="btn-icon">🚨</span> SOS Dispatch
+                      <span className="btn-icon">🚨</span> Emergency &amp; Support Info
                     </button>
                   </div>
                 </div>

@@ -1,6 +1,6 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useSearchParams, Link, useNavigate, useLocation } from 'react-router-dom';
-import { destinations, destCategoryMeta, DEST_CATEGORIES, getCategoryCounts, matchesDestinationSeason } from '../data/destinations';
+import { destinations, getCategoryCounts, matchesDestinationSeason } from '../data/destinations';
 import { bikes, getBikeImage } from '../data/bikes';
 import { useCurrency } from '../context/CurrencyContext';
 import { useModal } from '../context/ModalContext';

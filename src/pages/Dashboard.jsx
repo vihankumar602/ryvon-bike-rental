@@ -225,24 +225,26 @@ export default function Dashboard() {
               </span>
 
               <h1 className="dash-hero-title">
-                Welcome back, {user?.name ? user.name.split(' ')[0] : 'Vihan'}
-                <span className="dash-verified-badge" title="Tier 1 Master Rider Verified">✓</span>
+                Welcome back, {user?.name ? user.name.split(' ')[0] : 'Rider'}
+                {(user?.emailVerified || user?.phoneVerified) && (
+                  <span className="dash-verified-badge" title="Account contact verified">✓</span>
+                )}
               </h1>
 
               <p className="dash-hero-subtext">
                 {isLive
-                  ? 'Expedition in progress. Telemetry stream verified · GPS connected.'
+                  ? 'Rental window in progress. Live vehicle GPS telemetry is not connected.'
                   : (activeExpedition
-                      ? 'Upcoming expedition confirmed. Inspection pass 100% complete.'
-                      : 'Your rider cockpit is calibrated. Ready for the next mountain expedition.')}
+                      ? `Booking status: ${activeExpedition.operationalStatus || 'Requested'}. Review eligibility & handover checklist before pickup.`
+                      : 'Explore our 34+ motorcycle fleet and verify your driving eligibility prior to pickup.')}
               </p>
 
               <div className="dash-meta-pills-row">
                 <span className="dash-meta-pill">
-                  <span>👑</span> RYVON CLUB BLACK ELITE
+                  <span>👑</span> {user?.role === 'STAFF' || user?.role === 'ADMIN' ? 'RYVON STAFF' : 'RYVON RIDER'}
                 </span>
                 <span className="dash-meta-pill">
-                  <span>✉️</span> {user?.email || 'vihan2974.beai25@chitkara.edu.in'}
+                  <span>✉️</span> {user?.email || 'Sign in to sync bookings'}
                 </span>
                 <span className="dash-meta-pill">
                   <span>📍</span> Bengaluru, India
@@ -291,13 +293,15 @@ export default function Dashboard() {
             </div>
           </Link>
 
-          {/* Rider Safety Score */}
+          {/* Account Verification Status */}
           <Link to="/profile" className="dash-kpi-card">
             <div className="dash-kpi-icon-wrap green">🛡️</div>
             <div>
-              <div className="dash-kpi-val">{score} / 100</div>
-              <div className="dash-kpi-lbl">Rider Safety Score</div>
-              <div className="dash-kpi-sub" style={{ color: '#10b981' }}>✓ 32-Pt Telemetry Sync</div>
+              <div className="dash-kpi-val">{user?.emailVerified ? 'Verified' : 'Unverified'}</div>
+              <div className="dash-kpi-lbl">Account Status</div>
+              <div className="dash-kpi-sub" style={{ color: user?.emailVerified ? '#10b981' : '#f59e0b' }}>
+                {user?.emailVerified ? '✓ Email Verified' : 'Complete Rider KYC →'}
+              </div>
             </div>
           </Link>
 
@@ -487,7 +491,7 @@ export default function Dashboard() {
                     className="btn-exp-sos"
                     onClick={() => openModal('sosEmergency', { activeBooking: activeExpedition })}
                   >
-                    🚨 SOS Dispatch
+                    🚨 Emergency Info
                   </button>
                 </div>
               </div>
@@ -569,54 +573,51 @@ export default function Dashboard() {
             </div>
           </div>
 
-          {/* LIVE TELEMETRY & SAFETY RECORD */}
+          {/* TELEMETRY & SAFETY DISCLOSURE */}
           <div className="dash-white-card">
             <div className="dash-card-header">
               <div className="dash-card-header-left">
                 <div className="dash-card-header-icon green">🛡️</div>
                 <div>
-                  <h3 className="dash-card-title">Live Telemetry &amp; Safety Record</h3>
-                  <p className="dash-card-sub">Real-time vehicle health, diagnostics, and route alerts.</p>
+                  <h3 className="dash-card-title">Safety, Inspection &amp; Support Status</h3>
+                  <p className="dash-card-sub">Rental readiness and static route advisories (live GPS telemetry not connected).</p>
                 </div>
               </div>
-              <span className="credential-status-badge badge-green">● LIVE PASS</span>
+              <span className="credential-status-badge badge-gold">STATIC PREVIEW</span>
             </div>
 
             <div className="dash-telemetry-body">
-              {/* Telemetry 3-Metric Overview */}
               <div className="dash-telemetry-metrics-grid">
                 <div className="dash-telem-box">
-                  <div className="dash-telem-val">{score}/100</div>
-                  <div className="dash-telem-lbl">Safety Score</div>
+                  <div className="dash-telem-val">{user?.emailVerified ? 'OK' : 'Pending'}</div>
+                  <div className="dash-telem-lbl">Email Check</div>
                 </div>
                 <div className="dash-telem-box">
-                  <div className="dash-telem-val">99.2%</div>
-                  <div className="dash-telem-lbl">Speed Compliance</div>
+                  <div className="dash-telem-val">Offline</div>
+                  <div className="dash-telem-lbl">Live GPS Link</div>
                 </div>
                 <div className="dash-telem-box">
-                  <div className="dash-telem-val">97.8%</div>
-                  <div className="dash-telem-lbl">G-Force Stability</div>
+                  <div className="dash-telem-val">112 / 1033</div>
+                  <div className="dash-telem-lbl">Public Helplines</div>
                 </div>
               </div>
 
-              {/* Weather & Road Advisory */}
               <div className="dash-telem-advisory-box">
-                <span style={{ fontSize: '20px' }}>🌤️</span>
+                <span style={{ fontSize: '20px' }}>ℹ️</span>
                 <div className="dash-telem-advisory-txt">
-                  <strong>Mountain Route Advisory:</strong> Weather conditions across Jaipur-Himalayan corridors are clear. High-traction dry asphalt. No emergency road hazards detected.
+                  <strong>Static Corridor Note:</strong> Route summaries in RYVON are static previews only — always verify live weather, traffic, and road closures from official authorities before departing.
                 </div>
               </div>
 
-              {/* Telemetry Status Sync */}
               <div className="dash-telem-sync-status">
-                <span>📡 Telemetry Stream: GPS Signal Strong · 32-Pt Sync</span>
+                <span>📡 GPS / Live Telemetry: Not connected on web</span>
                 <button
                   type="button"
                   className="btn-exp-sos"
                   style={{ padding: '3px 10px', fontSize: '11px' }}
                   onClick={() => openModal('sosEmergency', { activeBooking: activeExpedition })}
                 >
-                  🚨 SOS Assist
+                  🚨 Roadside &amp; 112 Info
                 </button>
               </div>
             </div>

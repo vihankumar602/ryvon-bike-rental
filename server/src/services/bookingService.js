@@ -3,7 +3,16 @@ const prisma = require('../db');
 const config = require('../config');
 const { calculatePrice } = require('../utils/pricing');
 const { parseDateOnly, todayDate, diffDays } = require('../utils/dates');
-const { badRequest, notFound, conflict, isOverlapViolation, isUniqueViolation, isDeadlock } = require('../utils/errors');
+const {
+  badRequest,
+  notFound,
+  conflict,
+  isOverlapViolation,
+  isUniqueViolation,
+  isDeadlock,
+} = require('../utils/errors');
+
+const ACTIVE_HOLD_STATUSES = ['PENDING_ELIGIBILITY', 'PENDING_PAYMENT'];
 
 /** Validate the date range against business rules and return parsed dates + billable days. */
 function resolveRange(startStr, endStr) {
@@ -17,13 +26,125 @@ function resolveRange(startStr, endStr) {
   return { start, end, days };
 }
 
-/** True if a confirmed booking already occupies any day in [start, end] (both inclusive). */
-async function hasConflict(bikeId, start, end) {
-  const clash = await prisma.booking.findFirst({
-    where: { bikeId, status: 'CONFIRMED', startDate: { lte: end }, endDate: { gte: start } },
-    select: { id: true },
+/** Expire unpaid/unverified holds whose TTL has elapsed so inventory is never locked indefinitely. */
+async function releaseExpiredHolds(db = prisma) {
+  if (!db.booking || typeof db.booking.updateMany !== 'function') return 0;
+  try {
+    const res = await db.booking.updateMany({
+      where: {
+        status: 'CONFIRMED',
+        operationalStatus: { in: ACTIVE_HOLD_STATUSES },
+        holdExpiresAt: { lte: new Date() },
+      },
+      data: {
+        status: 'CANCELLED',
+        operationalStatus: 'HOLD_EXPIRED',
+        cancelledAt: new Date(),
+        cancellationReason: 'Unconfirmed booking hold expired automatically',
+      },
+    });
+    return res?.count || 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Select an available physical unit for the bike model, preferring the requested hub. */
+async function findAvailabilityDetails(db, bike, start, end, pickupHub = null) {
+  if (!bike.available) {
+    return { available: false, reason: 'BIKE_UNAVAILABLE', asset: null, availableCount: 0, totalAssets: 0 };
+  }
+
+  let assets = [];
+  if (db.physicalBikeAsset && typeof db.physicalBikeAsset.findMany === 'function') {
+    assets = await db.physicalBikeAsset.findMany({
+      where: { bikeModelId: bike.id },
+      include: { maintenanceLogs: { where: { clearedAt: null, blocksRental: true } } },
+      orderBy: { createdAt: 'asc' },
+    });
+  }
+
+  const overlapping = await db.booking.findMany({
+    where: {
+      bikeId: bike.id,
+      status: 'CONFIRMED',
+      operationalStatus: { notIn: ['CANCELLED', 'REJECTED', 'HOLD_EXPIRED'] },
+      startDate: { lte: end },
+      endDate: { gte: start },
+      OR: [
+        { holdExpiresAt: null },
+        { holdExpiresAt: { gt: new Date() } },
+        { operationalStatus: { notIn: ACTIVE_HOLD_STATUSES } },
+      ],
+    },
+    select: { id: true, assetId: true },
   });
-  return clash !== null;
+
+  // Minimal fixture fallback: if no PhysicalBikeAsset units exist for this model yet, enforce model-level exclusion.
+  if (assets.length === 0) {
+    if (overlapping.length > 0) {
+      return { available: false, reason: 'ALREADY_BOOKED', asset: null, availableCount: 0, totalAssets: 0 };
+    }
+    return { available: true, reason: null, asset: null, availableCount: 1, totalAssets: 0 };
+  }
+
+  const eligibleAssets = assets.filter((asset) => {
+    if (asset.status !== 'ACTIVE') return false;
+    if (asset.maintenanceLogs && asset.maintenanceLogs.length > 0) return false;
+    if (asset.insuranceExpiresAt && asset.insuranceExpiresAt < end) return false;
+    return true;
+  });
+
+  if (eligibleAssets.length === 0) {
+    const anyMaintenance = assets.some((a) => a.status === 'MAINTENANCE' || (a.maintenanceLogs && a.maintenanceLogs.length > 0));
+    return {
+      available: false,
+      reason: anyMaintenance ? 'IN_MAINTENANCE' : 'NO_ACTIVE_ASSETS',
+      asset: null,
+      availableCount: 0,
+      totalAssets: assets.length,
+    };
+  }
+
+  const occupiedAssetIds = new Set(overlapping.filter((b) => b.assetId).map((b) => b.assetId));
+  const legacyUnassignedCount = overlapping.filter((b) => !b.assetId).length;
+  const freeAssets = eligibleAssets.filter((a) => !occupiedAssetIds.has(a.id));
+
+  if (freeAssets.length <= legacyUnassignedCount) {
+    return {
+      available: false,
+      reason: 'ALREADY_BOOKED',
+      asset: null,
+      availableCount: 0,
+      totalAssets: assets.length,
+    };
+  }
+
+  const usableFreeAssets = legacyUnassignedCount > 0 ? freeAssets.slice(legacyUnassignedCount) : freeAssets;
+  if (pickupHub) {
+    const targetHub = pickupHub.trim().toLowerCase();
+    usableFreeAssets.sort((a, b) => {
+      const aMatch = (a.hubName || '').toLowerCase() === targetHub ? 0 : 1;
+      const bMatch = (b.hubName || '').toLowerCase() === targetHub ? 0 : 1;
+      return aMatch - bMatch;
+    });
+  }
+
+  return {
+    available: true,
+    reason: null,
+    asset: usableFreeAssets[0] || null,
+    availableCount: usableFreeAssets.length,
+    totalAssets: assets.length,
+  };
+}
+
+/** True if no unit is free for [start, end] (both inclusive). */
+async function hasConflict(bikeId, start, end, pickupHub = null) {
+  const bike = await prisma.bike.findUnique({ where: { id: bikeId } });
+  if (!bike) return true;
+  const result = await findAvailabilityDetails(prisma, bike, start, end, pickupHub);
+  return !result.available;
 }
 
 async function loadBike(bikeId) {
@@ -50,78 +171,160 @@ function priceOrThrow(args) {
   }
 }
 
+async function getCurrentTerms() {
+  if (!prisma.rentalAgreementVersion || typeof prisma.rentalAgreementVersion.findFirst !== 'function') {
+    return null;
+  }
+  return prisma.rentalAgreementVersion.findFirst({
+    where: { active: true },
+    orderBy: { effectiveFrom: 'desc' },
+  });
+}
+
 /** Price + availability preview. Nothing is written. */
 async function quote(input) {
+  await releaseExpiredHolds();
   const { start, end, days } = resolveRange(input.startDate, input.endDate);
   const bike = await loadBike(input.bikeId);
   const extras = await loadExtras(input.extras);
   const price = priceOrThrow({ bike, extras, days, couponCode: input.couponCode });
-  let available = bike.available;
-  let reason = bike.available ? null : 'BIKE_UNAVAILABLE';
-  if (available && (await hasConflict(bike.id, start, end))) {
-    available = false;
-    reason = 'ALREADY_BOOKED';
-  }
-  return { bikeId: bike.id, startDate: input.startDate, endDate: input.endDate, available, reason, price };
+  const avail = await findAvailabilityDetails(prisma, bike, start, end, input.pickupHub);
+  return {
+    bikeId: bike.id,
+    startDate: input.startDate,
+    endDate: input.endDate,
+    available: avail.available,
+    reason: avail.reason,
+    availableUnits: avail.availableCount,
+    totalUnits: avail.totalAssets,
+    price,
+  };
 }
 
-async function checkAvailability(bikeId, startStr, endStr) {
+async function checkAvailability(bikeId, startStr, endStr, pickupHub = null) {
+  await releaseExpiredHolds();
   const { start, end } = resolveRange(startStr, endStr);
   const bike = await loadBike(bikeId);
-  if (!bike.available) return { bikeId, available: false, reason: 'BIKE_UNAVAILABLE' };
-  if (await hasConflict(bikeId, start, end)) return { bikeId, available: false, reason: 'ALREADY_BOOKED' };
-  return { bikeId, available: true, reason: null };
+  const avail = await findAvailabilityDetails(prisma, bike, start, end, pickupHub);
+  return {
+    bikeId,
+    available: avail.available,
+    reason: avail.reason,
+    availableUnits: avail.availableCount,
+    totalUnits: avail.totalAssets,
+  };
 }
 
 const newReference = () => `RDS-${new Date().getUTCFullYear()}-${crypto.randomInt(100000, 1000000)}`;
 
-async function createBooking(user, input) {
+async function createBooking(user, input, reqMeta = {}) {
+  if (input.acceptAgreement === false) {
+    throw badRequest('You must accept the Rental Agreement terms to place a booking request');
+  }
+
   const { start, end, days } = resolveRange(input.startDate, input.endDate);
   const bike = await loadBike(input.bikeId);
   if (!bike.available) throw conflict('BIKE_UNAVAILABLE', 'This bike is not available for rental');
   const extras = await loadExtras(input.extras);
   const price = priceOrThrow({ bike, extras, days, couponCode: input.couponCode });
 
+  // Validate requested rental agreement version if supplied
+  let activeAgreement = null;
+  if (input.acceptAgreement || input.agreementVersion) {
+    if (prisma.rentalAgreementVersion && typeof prisma.rentalAgreementVersion.findFirst === 'function') {
+      activeAgreement = input.agreementVersion
+        ? await prisma.rentalAgreementVersion.findUnique({ where: { version: input.agreementVersion } })
+        : await prisma.rentalAgreementVersion.findFirst({ where: { active: true }, orderBy: { effectiveFrom: 'desc' } });
+      if (!activeAgreement || !activeAgreement.active) {
+        throw badRequest('The selected rental agreement version is no longer active. Please refresh and review current terms.');
+      }
+    }
+  }
+
+  // Check current driving licence verification state (never grants false verification)
+  let licenceVerified = false;
+  if (prisma.riderVerification && typeof prisma.riderVerification.findUnique === 'function') {
+    const dl = await prisma.riderVerification.findUnique({
+      where: { userId_kind: { userId: user.id, kind: 'DRIVING_LICENCE' } },
+      select: { status: true, expiresAt: true },
+    });
+    licenceVerified = Boolean(dl && dl.status === 'VERIFIED' && (!dl.expiresAt || dl.expiresAt >= end));
+  }
+
+  const holdExpiresAt = new Date(Date.now() + (config.holdTtlMinutes || 30) * 60 * 1000);
+  const operationalStatus = licenceVerified ? 'PENDING_PAYMENT' : 'PENDING_ELIGIBILITY';
+
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
-      // The overlap guarantee does NOT depend on a check-then-insert here: PostgreSQL's
-      // bookings_no_overlap exclusion constraint rejects conflicting concurrent inserts.
-      // The per-bike advisory lock only serializes inserts for the SAME bike so concurrent
-      // partially-overlapping inserts cannot deadlock each other inside the GiST index.
       return await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'booking:' + bike.id}))`;
-        return tx.booking.create({
-        data: {
-          id: newReference(),
-          userId: user.id,
-          bikeId: bike.id,
-          startDate: start,
-          endDate: end,
-          days: price.days,
-          pickupTime: input.pickupTime,
-          pickupHub: input.pickupHub,
-          destination: input.destination ?? null,
-          source: input.source ?? null,
-          dailyRate: price.dailyRate,
-          rentalAmount: price.rentalAmount,
-          extrasAmount: price.extrasAmount,
-          discountAmount: price.discountAmount,
-          serviceFee: price.serviceFee,
-          gstAmount: price.gstAmount,
-          totalAmount: price.totalAmount,
-          depositAmount: price.depositAmount,
-          couponCode: input.couponCode ?? null,
-          extras: extras.map((e) => ({ id: e.id, name: e.name, price: e.pricePerDay })),
-          paymentMode: input.paymentMode,
-        },
-        include: { bike: true },
+        await releaseExpiredHolds(tx);
+
+        const avail = await findAvailabilityDetails(tx, bike, start, end, input.pickupHub);
+        if (!avail.available) {
+          throw conflict(
+            avail.reason === 'IN_MAINTENANCE' ? 'IN_MAINTENANCE' : 'BIKE_NOT_AVAILABLE',
+            avail.reason === 'IN_MAINTENANCE'
+              ? 'All units of this model are currently under safety maintenance'
+              : 'This bike is already booked or held for part of the selected dates'
+          );
+        }
+
+        const bookingId = newReference();
+        const created = await tx.booking.create({
+          data: {
+            id: bookingId,
+            userId: user.id,
+            bikeId: bike.id,
+            assetId: avail.asset ? avail.asset.id : null,
+            startDate: start,
+            endDate: end,
+            days: price.days,
+            pickupTime: input.pickupTime,
+            pickupHub: input.pickupHub,
+            destination: input.destination ?? null,
+            source: input.source ?? null,
+            dailyRate: price.dailyRate,
+            rentalAmount: price.rentalAmount,
+            extrasAmount: price.extrasAmount,
+            discountAmount: price.discountAmount,
+            serviceFee: price.serviceFee,
+            gstAmount: price.gstAmount,
+            totalAmount: price.totalAmount,
+            depositAmount: price.depositAmount,
+            couponCode: input.couponCode ?? null,
+            extras: extras.map((e) => ({ id: e.id, name: e.name, price: e.pricePerDay })),
+            paymentMode: input.paymentMode,
+            paymentStatus: 'PENDING',
+            operationalStatus,
+            holdExpiresAt,
+            ...(activeAgreement
+              ? {
+                  agreementAcceptance: {
+                    create: {
+                      userId: user.id,
+                      version: activeAgreement.version,
+                      termsHash: activeAgreement.termsHash,
+                      ipAddress: reqMeta.ipAddress || null,
+                      userAgent: reqMeta.userAgent ? String(reqMeta.userAgent).slice(0, 255) : null,
+                    },
+                  },
+                }
+              : {}),
+          },
+          include: {
+            bike: true,
+            asset: true,
+            agreementAcceptance: true,
+          },
         });
+        return created;
       });
     } catch (err) {
       if (isOverlapViolation(err)) {
         throw conflict('BIKE_NOT_AVAILABLE', 'This bike is already booked for part of the selected dates');
       }
-      if (isUniqueViolation(err) || isDeadlock(err)) continue; // reference collision / rare deadlock: retry
+      if (isUniqueViolation(err) || isDeadlock(err)) continue;
       throw err;
     }
   }
@@ -131,43 +334,82 @@ async function createBooking(user, input) {
 function statusWhere(status) {
   const today = todayDate(config.timezone);
   switch (status) {
-    case 'Upcoming': return { status: 'CONFIRMED', startDate: { gt: today } };
-    case 'Active': return { status: 'CONFIRMED', startDate: { lte: today }, endDate: { gte: today } };
-    case 'Completed': return { status: 'CONFIRMED', endDate: { lt: today } };
-    case 'Cancelled': return { status: 'CANCELLED' };
-    default: return {};
+    case 'Upcoming':
+      return { status: 'CONFIRMED', operationalStatus: { notIn: ['CANCELLED', 'REJECTED', 'HOLD_EXPIRED'] }, startDate: { gt: today } };
+    case 'Active':
+      return { status: 'CONFIRMED', operationalStatus: { notIn: ['CANCELLED', 'REJECTED', 'HOLD_EXPIRED'] }, startDate: { lte: today }, endDate: { gte: today } };
+    case 'Completed':
+      return { status: 'CONFIRMED', operationalStatus: { notIn: ['CANCELLED', 'REJECTED', 'HOLD_EXPIRED'] }, endDate: { lt: today } };
+    case 'Cancelled':
+      return { status: 'CANCELLED' };
+    default:
+      return {};
   }
 }
 
 async function listBookings(userId, { status, limit, offset }) {
+  await releaseExpiredHolds();
   const where = { userId, ...statusWhere(status) };
   const [items, total] = await Promise.all([
-    prisma.booking.findMany({ where, include: { bike: true }, orderBy: { createdAt: 'desc' }, take: limit, skip: offset }),
+    prisma.booking.findMany({
+      where,
+      include: { bike: true, asset: true, agreementAcceptance: true },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+      skip: offset,
+    }),
     prisma.booking.count({ where }),
   ]);
   return { items, total };
 }
 
 async function getBooking(userId, id) {
-  // Scoped by userId: someone else's booking is indistinguishable from a missing one.
-  const booking = await prisma.booking.findFirst({ where: { id, userId }, include: { bike: true } });
+  await releaseExpiredHolds();
+  const booking = await prisma.booking.findFirst({
+    where: { id, userId },
+    include: { bike: true, asset: true, agreementAcceptance: true, checklists: true, paymentTransactions: true },
+  });
   if (!booking) throw notFound('Booking not found');
   return booking;
 }
 
 async function cancelBooking(userId, id) {
-  // Single atomic conditional UPDATE: no read-then-write race (e.g. double cancel).
   const result = await prisma.booking.updateMany({
-    where: { id, userId, status: 'CONFIRMED', startDate: { gt: todayDate(config.timezone) } },
-    data: { status: 'CANCELLED', cancelledAt: new Date() },
+    where: {
+      id,
+      userId,
+      status: 'CONFIRMED',
+      operationalStatus: { notIn: ['HANDED_OVER', 'RETURNED', 'CANCELLED', 'REJECTED', 'HOLD_EXPIRED'] },
+      startDate: { gt: todayDate(config.timezone) },
+    },
+    data: {
+      status: 'CANCELLED',
+      operationalStatus: 'CANCELLED',
+      cancelledAt: new Date(),
+      cancellationReason: 'Cancelled by rider prior to pickup',
+    },
   });
   if (result.count === 0) {
-    const existing = await prisma.booking.findFirst({ where: { id, userId }, select: { status: true } });
+    const existing = await prisma.booking.findFirst({
+      where: { id, userId },
+      select: { status: true, operationalStatus: true },
+    });
     if (!existing) throw notFound('Booking not found');
-    if (existing.status === 'CANCELLED') throw conflict('ALREADY_CANCELLED', 'Booking is already cancelled');
-    throw conflict('CANNOT_CANCEL', 'Only bookings that have not started yet can be cancelled');
+    if (existing.status === 'CANCELLED' || existing.operationalStatus === 'CANCELLED') {
+      throw conflict('ALREADY_CANCELLED', 'Booking is already cancelled');
+    }
+    throw conflict('CANNOT_CANCEL', 'Only bookings that have not started or been handed over can be cancelled');
   }
   return getBooking(userId, id);
 }
 
-module.exports = { quote, checkAvailability, createBooking, listBookings, getBooking, cancelBooking };
+module.exports = {
+  quote,
+  checkAvailability,
+  createBooking,
+  listBookings,
+  getBooking,
+  cancelBooking,
+  getCurrentTerms,
+  releaseExpiredHolds,
+};
