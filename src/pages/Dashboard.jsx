@@ -182,8 +182,8 @@ export default function Dashboard() {
     }
   };
 
-  // Avatar source resolution
-  const avatarSrc = user?.avatar || localStorage.getItem('ryvon-rider-avatar') || '/assets/images/rider-profile-avatar-hd.jpg';
+  // Avatar source resolution (per authenticated user; never leak another account's localStorage photo)
+  const avatarSrc = user?.avatar || '/assets/images/rider-profile-avatar-hd.jpg';
 
   // Recommendation engine based on persona
   const currentPersona = riderPersona || 'Alpine Tourer';

@@ -3,7 +3,11 @@ import { Link, useSearchParams } from 'react-router-dom';
 import DashboardLayout from '../components/dashboard/DashboardLayout';
 import ProfileOverviewGrid from '../components/profile/ProfileOverviewGrid';
 import PersonalInfoPanel from '../components/profile/PersonalInfoPanel';
+import ProfilePhotoMenu from '../components/profile/ProfilePhotoMenu';
 import RiderVerificationPanel from '../components/profile/RiderVerificationPanel';
+import SafetyCompliancePanel from '../components/profile/SafetyCompliancePanel';
+import RiderPreferencesPanel from '../components/profile/RiderPreferencesPanel';
+import RideInsightsPanel from '../components/profile/RideInsightsPanel';
 import AccountSecurityPanel from '../components/profile/AccountSecurityPanel';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -16,7 +20,7 @@ const PERSONAS = [
     legacyId: 'Mountain Rider',
     icon: '⛰️',
     name: 'Alpine Tourer',
-    img: '/assets/images/persona-alpine.jpg',
+    img: '/assets/images/destinations/cat-mountain-hd.jpg',
     desc: 'High-altitude expeditions & mountain riding',
   },
   {
@@ -24,7 +28,7 @@ const PERSONAS = [
     legacyId: 'Superbike Racer',
     icon: '⚡',
     name: 'Superbike Pilot',
-    img: '/assets/images/persona-superbike.jpg',
+    img: '/assets/images/ryvon-cinematic-sport.png',
     desc: 'Precision, speed & performance rides',
   },
   {
@@ -32,7 +36,7 @@ const PERSONAS = [
     legacyId: 'Coastal Tourer',
     icon: '🌊',
     name: 'Coastal Voyager',
-    img: '/assets/images/persona-coastal.jpg',
+    img: '/assets/images/destinations/konkan-marine-drive.jpg',
     desc: 'Scenic coastal routes & long highway rides',
   },
   {
@@ -40,7 +44,7 @@ const PERSONAS = [
     legacyId: 'Urban Commuter',
     icon: '🏙️',
     name: 'Urban Striker',
-    img: '/assets/images/persona-urban.jpg',
+    img: '/assets/images/urban-striker-hero.jpg',
     desc: 'City escapes & weekend sprints',
   },
 ];
@@ -58,10 +62,9 @@ const SIDEBAR_ITEMS = [
 
 export default function Profile() {
   const { user, authLoading, refreshMe, updateUser, riderPersona, setRiderPersona, changePassword } = useAuth();
-  const { bookings, stats } = useBookings();
+  const { bookings, bookingsLoading, stats, reloadBookings } = useBookings();
   const { toast } = useToast();
   const [searchParams] = useSearchParams();
-  const fileInputRef = useRef(null);
 
   const initialTab = SIDEBAR_ITEMS.some((t) => t.id === searchParams.get('tab')) ? searchParams.get('tab') : 'profile';
   const [activeTab, setActiveTab] = useState(initialTab);
@@ -193,43 +196,6 @@ export default function Profile() {
     };
   }, [bookings, stats]);
 
-  const handleAvatarClick = () => {
-    if (fileInputRef.current) fileInputRef.current.click();
-  };
-
-  const handleAvatarChange = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      toast('Please select a JPEG, PNG, or WebP image file.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const img = new Image();
-      img.onload = async () => {
-        const canvas = document.createElement('canvas');
-        const size = 200;
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        const minDim = Math.min(img.width, img.height);
-        const sx = Math.max(0, (img.width - minDim) / 2);
-        const sy = Math.max(0, (img.height - minDim) / 2);
-        ctx.drawImage(img, sx, sy, minDim, minDim, 0, 0, size, size);
-        const compressedUrl = canvas.toDataURL('image/jpeg', 0.8);
-        try {
-          await updateUser({ avatar: compressedUrl });
-          toast('Profile photo saved.');
-        } catch (err) {
-          toast(`⚠️ ${err.message || 'Unable to save profile photo.'}`);
-        }
-      };
-      img.src = event.target.result;
-    };
-    reader.readAsDataURL(file);
-  };
-
   const activePersonaName = useMemo(() => {
     const current = riderPersona || 'Alpine Tourer';
     if (current === 'Mountain Rider' || current === 'Alpine Tourer') return 'Alpine Tourer';
@@ -351,8 +317,8 @@ export default function Profile() {
     if (Array.isArray(dList)) setDocuments(dList);
   }, []);
 
-  const avatarSrc = user?.avatar || '/assets/images/rider-profile-avatar-hd.jpg';
   const dlVerif = verifications.find((v) => v.kind === 'DRIVING_LICENCE');
+  const idVerif = verifications.find((v) => v.kind === 'IDENTITY' || (v.kind && v.kind !== 'DRIVING_LICENCE')) || null;
   const isRiderVerified = dlVerif?.status === 'VERIFIED';
 
   const openEditProfile = () => {
@@ -388,33 +354,12 @@ export default function Profile() {
           </button>
 
           <div className="rider-hero-main-row">
-            <div className="rider-avatar-circle-wrap">
-              <img
-                src={avatarSrc}
-                alt={profileData.name}
-                className="rider-avatar-img"
-                onError={(e) => {
-                  e.currentTarget.onerror = null;
-                  e.currentTarget.src = '/assets/images/rider-profile-avatar.jpg';
-                }}
-              />
-              <button
-                type="button"
-                className="rider-avatar-camera-btn"
-                onClick={handleAvatarClick}
-                title="Change profile photo"
-                aria-label="Change profile photo"
-              >
-                📷
-              </button>
-              <input
-                type="file"
-                ref={fileInputRef}
-                style={{ display: 'none' }}
-                accept="image/jpeg,image/png,image/webp"
-                onChange={handleAvatarChange}
-              />
-            </div>
+            <ProfilePhotoMenu
+              currentAvatar={user?.avatar || null}
+              displayName={profileData.name}
+              onSaveAvatar={(nextAvatar) => updateUser({ avatar: nextAvatar })}
+              onToast={toast}
+            />
 
             <div className="rider-hero-meta">
               <div className="rider-badge-club">
@@ -515,146 +460,35 @@ export default function Profile() {
             )}
 
             {activeTab === 'safety' && (
-              <div className="rider-white-card" style={{ padding: '28px' }}>
-                <div className="rider-card-top-header">
-                  <div>
-                    <h2 className="rider-card-title" style={{ fontSize: '20px' }}>Safety, Compliance &amp; Pickup Readiness</h2>
-                    <p className="rider-card-subtitle">Live riding telemetry sensors are not connected; pickup clearance relies on verified credentials and staff handover checks.</p>
-                  </div>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginTop: '16px' }}>
-                  <div style={{ padding: '18px', border: '1px solid var(--line)', borderRadius: '14px', background: 'var(--paper)' }}>
-                    <strong style={{ display: 'block', fontSize: '14px', marginBottom: '6px' }}>Driving Licence State</strong>
-                    <span className="credential-status-badge badge-blue">
-                      {(dlVerif?.status || 'NOT_STARTED').replace(/_/g, ' ')}
-                    </span>
-                    <p style={{ fontSize: '12px', color: 'var(--ink-soft)', margin: '8px 0 0' }}>
-                      Original physical licence check is required by hub staff prior to key release.
-                    </p>
-                  </div>
-
-                  <div style={{ padding: '18px', border: '1px solid var(--line)', borderRadius: '14px', background: 'var(--paper)' }}>
-                    <strong style={{ display: 'block', fontSize: '14px', marginBottom: '6px' }}>Handover Checklist</strong>
-                    <span className="credential-status-badge badge-yellow">AT PICKUP</span>
-                    <p style={{ fontSize: '12px', color: 'var(--ink-soft)', margin: '8px 0 0' }}>
-                      Pre-trip odometer, fuel gauge, tyres, lights, helmet fit, and condition photos are recorded on pickup.
-                    </p>
-                  </div>
-
-                  <div style={{ padding: '18px', border: '1px solid var(--line)', borderRadius: '14px', background: 'var(--paper)' }}>
-                    <strong style={{ display: 'block', fontSize: '14px', marginBottom: '6px' }}>Public Emergency Numbers</strong>
-                    <span className="credential-status-badge badge-red">112 / 1033</span>
-                    <p style={{ fontSize: '12px', color: 'var(--ink-soft)', margin: '8px 0 0' }}>
-                      Vehicle GPS distress is not active; dial 112 (Emergency) or 1033 (Highways) for real dispatch.
-                    </p>
-                  </div>
-                </div>
-              </div>
+              <SafetyCompliancePanel
+                user={user}
+                profileData={profileData}
+                dlVerif={dlVerif}
+                idVerif={idVerif}
+                documents={documents}
+                onNavigateTab={setActiveTab}
+              />
             )}
 
             {activeTab === 'preferences' && (
-              <div className="rider-white-card" style={{ padding: '28px' }}>
-                <h2 className="rider-card-title" style={{ fontSize: '20px' }}>Rider Ecosystem &amp; Ride Preferences</h2>
-                <p className="rider-card-subtitle" style={{ marginBottom: '18px' }}>Calibrate your riding persona and server-backed notification preferences.</p>
-
-                {prefError && (
-                  <div role="alert" style={{ padding: '10px 14px', borderRadius: '8px', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)', fontSize: '12.5px', marginBottom: '14px' }}>
-                    {prefError}
-                  </div>
-                )}
-
-                <div className="persona-cards-row" style={{ marginBottom: '20px' }}>
-                  {PERSONAS.map((p) => {
-                    const isSelected = activePersonaName === p.name;
-                    return (
-                      <div
-                        key={p.id}
-                        className={`persona-item-card ${isSelected ? 'selected-persona' : ''}`}
-                        onClick={() => handleSelectPersona(p)}
-                        role="button"
-                        tabIndex={0}
-                        aria-pressed={isSelected}
-                      >
-                        <div className="persona-img-viewport">
-                          <img
-                            src={p.img}
-                            alt={p.name}
-                            className="persona-img"
-                            onError={(e) => {
-                              e.currentTarget.onerror = null;
-                              e.currentTarget.src = '/assets/images/destinations/cat-mountain-hd.jpg';
-                            }}
-                          />
-                          {isSelected && <span className="persona-check-badge">✓</span>}
-                        </div>
-                        <div className="persona-body-content">
-                          <div className="persona-name-row">
-                            <span>{p.icon}</span>
-                            <span className="persona-title">{p.name}</span>
-                          </div>
-                          <p className="persona-desc">{p.desc}</p>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <div style={{ padding: '18px', border: '1px solid var(--line)', borderRadius: '14px' }}>
-                  <strong style={{ fontSize: '14px', display: 'block', marginBottom: '10px' }}>Notification Channels</strong>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '13px' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', opacity: capabilities.smsConfigured ? 1 : 0.7 }}>
-                      <input
-                        type="checkbox"
-                        checked={Boolean(user?.notifySms)}
-                        disabled={!capabilities.smsConfigured || prefSaving}
-                        onChange={(e) => handleTogglePreference('notifySms', e.target.checked)}
-                      />
-                      <span>
-                        SMS Handover Codes {!capabilities.smsConfigured && <small className="muted">(SMS provider not configured)</small>}
-                      </span>
-                    </label>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', opacity: 0.6 }}>
-                      <input type="checkbox" checked={false} disabled />
-                      <span>
-                        WhatsApp Route Dispatches <small className="muted">(WhatsApp channel not implemented)</small>
-                      </span>
-                    </label>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <input
-                        type="checkbox"
-                        checked={user?.notifyEmail !== false}
-                        disabled={prefSaving}
-                        onChange={(e) => handleTogglePreference('notifyEmail', e.target.checked)}
-                      />
-                      <span>
-                        Booking &amp; Receipt Emails {!capabilities.emailConfigured && <small className="muted">(Queued when email delivery configured)</small>}
-                      </span>
-                    </label>
-                  </div>
-                </div>
-              </div>
+              <RiderPreferencesPanel
+                personas={PERSONAS}
+                activePersonaName={activePersonaName}
+                onSelectPersona={handleSelectPersona}
+                user={user}
+                capabilities={capabilities}
+                prefSaving={prefSaving}
+                prefError={prefError}
+                onTogglePreference={handleTogglePreference}
+              />
             )}
 
             {activeTab === 'insights' && (
-              <div className="rider-white-card" style={{ padding: '28px' }}>
-                <h2 className="rider-card-title" style={{ fontSize: '20px' }}>Activity &amp; Ride Insights</h2>
-                <p className="rider-card-subtitle" style={{ marginBottom: '20px' }}>Computed directly from your persisted bookings in RYVON.</p>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '16px' }}>
-                  <div style={{ padding: '18px', border: '1px solid var(--line)', borderRadius: '14px', background: 'var(--paper)' }}>
-                    <span style={{ fontSize: '11px', color: 'var(--ink-soft)', textTransform: 'uppercase' }}>Total Kilometers</span>
-                    <div style={{ fontSize: '24px', fontWeight: 800, color: '#f59e0b' }}>{dynamicStats.totalDistance} km</div>
-                  </div>
-                  <div style={{ padding: '18px', border: '1px solid var(--line)', borderRadius: '14px', background: 'var(--paper)' }}>
-                    <span style={{ fontSize: '11px', color: 'var(--ink-soft)', textTransform: 'uppercase' }}>Total Rides</span>
-                    <div style={{ fontSize: '24px', fontWeight: 800, color: '#10b981' }}>{dynamicStats.totalRides}</div>
-                  </div>
-                  <div style={{ padding: '18px', border: '1px solid var(--line)', borderRadius: '14px', background: 'var(--paper)' }}>
-                    <span style={{ fontSize: '11px', color: 'var(--ink-soft)', textTransform: 'uppercase' }}>Highest Altitude</span>
-                    <div style={{ fontSize: '24px', fontWeight: 800, color: '#38bdf8' }}>{dynamicStats.highestAltitude}</div>
-                  </div>
-                </div>
-              </div>
+              <RideInsightsPanel
+                bookings={bookings}
+                bookingsLoading={bookingsLoading}
+                onReloadBookings={reloadBookings}
+              />
             )}
 
             {activeTab === 'membership' && (

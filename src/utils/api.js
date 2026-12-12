@@ -1,7 +1,7 @@
 const ENV_API_BASE_URL =
   (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_BASE_URL) || '';
 
-const API_BASE_URL = (
+export const API_BASE_URL = (
   (typeof window !== 'undefined' && window.RYVON_API_BASE_URL) ||
   ENV_API_BASE_URL ||
   '/api'
@@ -98,6 +98,11 @@ export const api = {
 
     if (!res.ok) {
       let message = json?.error?.message || json?.error?.code;
+      if (Array.isArray(json?.error?.details) && json.error.details.length > 0) {
+        const first = json.error.details[0];
+        const detailMsg = first?.field ? `${first.field}: ${first.message}` : first?.message;
+        if (detailMsg) message = `${message || 'Validation failed'} (${detailMsg})`;
+      }
       if (!message) {
         if (res.status === 500) {
           message = 'Server encountered an unexpected error. Please try again.';

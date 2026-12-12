@@ -1,6 +1,17 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import api from '../../utils/api';
+import api, { API_BASE_URL } from '../../utils/api';
 import { useToast } from '../../context/ToastContext';
+import IdentityTypeSelector from './documents/IdentityTypeSelector';
+import DocumentUploadCard from './documents/DocumentUploadCard';
+import DocumentPreviewModal from './documents/DocumentPreviewModal';
+import DocumentDeleteConfirmation from './documents/DocumentDeleteConfirmation';
+import VerificationProgress from './documents/VerificationProgress';
+import DocumentSecurityCard from './documents/DocumentSecurityCard';
+import NeedHelpCard from './documents/NeedHelpCard';
+
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_MIME = new Set(['application/pdf', 'image/jpeg', 'image/png']);
+const ALLOWED_EXT_RE = /\.(pdf|jpe?g|png)$/i;
 
 const STATUS_META = {
   VERIFIED: { label: 'Verified', badgeCls: 'is-green' },
@@ -14,31 +25,80 @@ const STATUS_META = {
   NOT_STARTED: { label: 'Not Started', badgeCls: 'is-slate' },
 };
 
-function DocumentCardThumb({ doc, docKind }) {
-  const isImage = doc && (doc.mimeType === 'image/jpeg' || doc.mimeType === 'image/png');
-  if (isImage) {
-    return (
-      <img
-        src={`/api/verification/documents/${encodeURIComponent(doc.id)}/access`}
-        alt={doc.originalName}
-        className="doc-thumb-img"
-      />
-    );
+function inferMimeFromName(name) {
+  const lower = String(name || '').toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  return '';
+}
+
+export async function resolveAndValidateDocumentFile(file) {
+  if (!file || file.size === 0) {
+    return { error: 'Invalid or corrupted document (empty file).', resolvedMime: '' };
   }
-  const isIdCard = docKind === 'AADHAAR_CARD' || docKind === 'PASSPORT';
-  return (
-    <div className="doc-thumb-mock" aria-hidden="true">
-      <div className="doc-thumb-bar" style={{ background: isIdCard ? '#f59e0b' : '#3b82f6' }} />
-      <div className="doc-thumb-body">
-        <div className="doc-thumb-avatar" />
-        <div className="doc-thumb-lines">
-          <span />
-          <span style={{ width: '75%' }} />
-          <span style={{ width: '55%' }} />
-        </div>
-      </div>
-    </div>
-  );
+  if (file.size > MAX_FILE_BYTES) {
+    return { error: 'File exceeds 5 MB maximum size limit.', resolvedMime: '' };
+  }
+  if (!ALLOWED_EXT_RE.test(file.name || '')) {
+    return { error: 'Unsupported file format. Only PDF, JPG, JPEG, or PNG files are allowed.', resolvedMime: '' };
+  }
+  const rawType = file.type === 'application/x-pdf' ? 'application/pdf' : file.type;
+  const resolvedMime = rawType || inferMimeFromName(file.name);
+  if (!ALLOWED_MIME.has(resolvedMime)) {
+    return { error: 'Unsupported file format. Only PDF, JPG, JPEG, or PNG files are allowed.', resolvedMime: '' };
+  }
+  try {
+    const headerBuf = await file.slice(0, 8).arrayBuffer();
+    const bytes = new Uint8Array(headerBuf);
+    const isPdf = bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46; // %PDF
+    const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    const isPng = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+    if ((resolvedMime === 'application/pdf' && !isPdf) ||
+        (resolvedMime === 'image/jpeg' && !isJpeg) ||
+        (resolvedMime === 'image/png' && !isPng)) {
+      return { error: 'Invalid or corrupted document signature does not match file type.', resolvedMime: '' };
+    }
+  } catch {
+    return { error: 'Unable to read selected file.', resolvedMime: '' };
+  }
+  return { error: '', resolvedMime };
+}
+
+export async function validateDocumentFile(file) {
+  const res = await resolveAndValidateDocumentFile(file);
+  return res.error;
+}
+
+function formatUploadDate(iso) {
+  if (!iso) return 'Just now';
+  try {
+    return new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  } catch {
+    return 'Uploaded';
+  }
+}
+
+async function fetchAuthorizedDocResource(docId) {
+  const res = await fetch(`${API_BASE_URL}/verification/documents/${encodeURIComponent(docId)}/access`, {
+    method: 'GET',
+    credentials: 'include',
+  });
+
+  if (!res.ok) {
+    const j = await res.json().catch(() => null);
+    throw new Error(j?.error?.message || `Unable to access document (${res.status})`);
+  }
+
+  const ct = res.headers.get('content-type') || '';
+  if (ct.includes('application/json')) {
+    const j = await res.json();
+    const url = j?.data?.signedUrl;
+    if (!url) throw new Error('Signed URL missing from storage response.');
+    return { type: 'signedUrl', url };
+  }
+  const blob = await res.blob();
+  return { type: 'blobUrl', url: URL.createObjectURL(blob) };
 }
 
 export default function RiderVerificationPanel({ onVerificationUpdated }) {
@@ -51,30 +111,26 @@ export default function RiderVerificationPanel({ onVerificationUpdated }) {
   const [verifications, setVerifications] = useState([]);
   const [documents, setDocuments] = useState([]);
   const [capabilities, setCapabilities] = useState(null);
+  const [thumbUrls, setThumbUrls] = useState({});
 
   const [uploadingKind, setUploadingKind] = useState('');
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadError, setUploadError] = useState('');
+  const [uploadSuccess, setUploadSuccess] = useState('');
   const [deletingId, setDeletingId] = useState('');
+  const [confirmDeleteDoc, setConfirmDeleteDoc] = useState(null);
 
   // Preview Modal state
   const [previewDoc, setPreviewDoc] = useState(null);
   const [previewError, setPreviewError] = useState('');
   const [previewBlobUrl, setPreviewBlobUrl] = useState('');
 
-  // Submit Verification Modal state (keeps main 3-column canvas clean & faithful to reference)
-  const [showSubmitModal, setShowSubmitModal] = useState(false);
-  const [docRefInput, setDocRefInput] = useState('');
-  const [issuingCountry, setIssuingCountry] = useState('IN');
-  const [licenceClass, setLicenceClass] = useState('MCWG');
-  const [expiresAt, setExpiresAt] = useState('');
-  const [hasHomeMotorcycleEndorsement, setHasHomeMotorcycleEndorsement] = useState(true);
-  const [hasIdp, setHasIdp] = useState(false);
-  const [idpReference, setIdpReference] = useState('');
-  const [intendedStayDays, setIntendedStayDays] = useState(14);
+  // Inline submission state (direct submit without second popup)
   const [consentGiven, setConsentGiven] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState('');
+  const [submissionReceipt, setSubmissionReceipt] = useState(null);
 
+  const thumbUrlsRef = useRef({});
   const onUpdatedRef = useRef(onVerificationUpdated);
   useEffect(() => {
     onUpdatedRef.current = onVerificationUpdated;
@@ -102,16 +158,65 @@ export default function RiderVerificationPanel({ onVerificationUpdated }) {
     loadData();
   }, [loadData]);
 
+  // Fetch authenticated image thumbnails securely and revoke old blob URLs cleanly
+  useEffect(() => {
+    let cancelled = false;
+    const imageDocs = documents.filter((d) => d.mimeType === 'image/jpeg' || d.mimeType === 'image/png');
+    if (imageDocs.length === 0) {
+      setThumbUrls((prev) => {
+        Object.values(prev).forEach((u) => { if (u.startsWith('blob:')) URL.revokeObjectURL(u); });
+        thumbUrlsRef.current = {};
+        return {};
+      });
+      return undefined;
+    }
+
+    (async () => {
+      const nextMap = {};
+      for (const d of imageDocs) {
+        try {
+          const res = await fetchAuthorizedDocResource(d.id);
+          if (cancelled) {
+            if (res.type === 'blobUrl') URL.revokeObjectURL(res.url);
+            return;
+          }
+          nextMap[d.id] = res.url;
+        } catch {
+          // Graceful fallback if thumbnail cannot load
+        }
+      }
+      if (!cancelled) {
+        setThumbUrls((prev) => {
+          Object.values(prev).forEach((u) => { if (u.startsWith('blob:')) URL.revokeObjectURL(u); });
+          thumbUrlsRef.current = nextMap;
+          return nextMap;
+        });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [documents]);
+
   useEffect(() => {
     return () => {
-      if (previewBlobUrl) URL.revokeObjectURL(previewBlobUrl);
+      Object.values(thumbUrlsRef.current).forEach((u) => {
+        if (u.startsWith('blob:')) URL.revokeObjectURL(u);
+      });
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (previewBlobUrl && previewBlobUrl.startsWith('blob:')) URL.revokeObjectURL(previewBlobUrl);
     };
   }, [previewBlobUrl]);
 
   const handleSelectIdentity = (nextType) => {
     setIdentityType(nextType);
-    setIssuingCountry(nextType === 'INDIAN' ? 'IN' : 'US');
     setUploadError('');
+    setUploadSuccess('');
   };
 
   // Slots matching selected identity type
@@ -121,14 +226,16 @@ export default function RiderVerificationPanel({ onVerificationUpdated }) {
         {
           documentKind: 'PASSPORT',
           title: 'Passport / National ID',
+          shortLabel: 'Passport / National ID',
           description: 'Valid passport or Government-issued National ID.',
-          icon: 'passport',
+          verifKind: 'IDENTITY',
         },
         {
-          documentKind: 'DRIVING_LICENCE_FRONT',
+          documentKind: 'FOREIGN_DRIVING_LICENCE',
           title: 'Driving Licence',
+          shortLabel: 'Driving Licence',
           description: 'Valid motorcycle Driving Licence & IDP (if required).',
-          icon: 'licence',
+          verifKind: 'DRIVING_LICENCE',
         },
       ];
     }
@@ -136,14 +243,16 @@ export default function RiderVerificationPanel({ onVerificationUpdated }) {
       {
         documentKind: 'DRIVING_LICENCE_FRONT',
         title: 'Driving Licence',
-        description: 'Valid motorcycle driving licence (MCWG).',
-        icon: 'licence',
+        shortLabel: 'Driving Licence',
+        description: 'Valid motorcycle driving licence (MCWG / LMV).',
+        verifKind: 'DRIVING_LICENCE',
       },
       {
         documentKind: 'AADHAAR_CARD',
         title: 'Aadhaar Card',
-        description: '12-digit Aadhaar for identity verification.',
-        icon: 'aadhaar',
+        shortLabel: 'Aadhaar Card',
+        description: 'Government identity document (OVSE / DL / e-Aadhaar).',
+        verifKind: 'IDENTITY',
       },
     ];
   }, [identityType]);
@@ -156,67 +265,112 @@ export default function RiderVerificationPanel({ onVerificationUpdated }) {
     return map;
   }, [documents]);
 
-  const uploadedRequiredCount = useMemo(() => {
-    return requiredSlots.filter((s) => Boolean(docByKind[s.documentKind])).length;
-  }, [requiredSlots, docByKind]);
+  const uploadedRequiredCount = useMemo(
+    () => requiredSlots.filter((s) => Boolean(docByKind[s.documentKind])).length,
+    [requiredSlots, docByKind]
+  );
 
-  const dlVerif = verifications.find((v) => v.kind === 'DRIVING_LICENCE');
-  const idVerif = verifications.find((v) => v.kind === 'IDENTITY');
-  const primaryStatus = dlVerif?.status || idVerif?.status || (uploadedRequiredCount > 0 ? 'NEEDS_MANUAL_REVIEW' : 'NOT_STARTED');
-  const statusDisplay = STATUS_META[primaryStatus] || STATUS_META.NOT_STARTED;
+  // Notice if switching identity type hides an already uploaded doc in the vault
+  const hiddenAlternateDocNotice = useMemo(() => {
+    if (identityType === 'FOREIGN' && (docByKind.AADHAAR_CARD || docByKind.DRIVING_LICENCE_FRONT) && !docByKind.PASSPORT) {
+      return 'You have Indian Resident documents saved in your vault. Upload your International Passport & Driving Licence below; your Indian Resident files stay preserved.';
+    }
+    if (identityType === 'INDIAN' && (docByKind.PASSPORT || docByKind.FOREIGN_DRIVING_LICENCE) && !docByKind.AADHAAR_CARD) {
+      return 'You have International Rider documents saved in your vault. Upload your Indian Driving Licence & Aadhaar Card below; your international files stay preserved.';
+    }
+    return '';
+  }, [identityType, docByKind]);
+
+  const rawDlVerif = verifications.find((v) => v.kind === 'DRIVING_LICENCE');
+  const rawIdVerif = verifications.find((v) => v.kind === 'IDENTITY');
+  // Strictly isolate verification status by selected identityType (never show Foreigner IDP rejection under Indian Resident)
+  const dlVerif = rawDlVerif && (!rawDlVerif.riderResidency || rawDlVerif.riderResidency === identityType) ? rawDlVerif : null;
+  const idVerif = rawIdVerif && (!rawIdVerif.riderResidency || rawIdVerif.riderResidency === identityType) ? rawIdVerif : null;
+  const primaryStatus = dlVerif?.status || idVerif?.status || (uploadedRequiredCount > 0 ? 'UPLOADED' : 'NOT_STARTED');
+  const statusDisplay = STATUS_META[primaryStatus] || (uploadedRequiredCount > 0 ? { label: 'Documents Uploaded', badgeCls: 'is-amber' } : STATUS_META.NOT_STARTED);
 
   const isVerified = dlVerif?.status === 'VERIFIED';
+  const isResubmission = ['REJECTED', 'EXPIRED', 'RESUBMISSION_REQUIRED'].includes(primaryStatus);
   const isUnderReview =
     !isVerified &&
-    (uploadedRequiredCount === 2 ||
-      ['NEEDS_MANUAL_REVIEW', 'PENDING_PROVIDER', 'PROVIDER_UNAVAILABLE'].includes(primaryStatus));
+    !isResubmission &&
+    ['NEEDS_MANUAL_REVIEW', 'PENDING_PROVIDER', 'PROVIDER_UNAVAILABLE'].includes(primaryStatus);
 
   const progressPct = useMemo(() => {
     if (isVerified) return 100;
-    if (uploadedRequiredCount === 2 || ['NEEDS_MANUAL_REVIEW', 'PENDING_PROVIDER', 'PROVIDER_UNAVAILABLE'].includes(primaryStatus)) {
-      return 50;
-    }
-    if (uploadedRequiredCount === 1) return 25;
+    if (uploadedRequiredCount >= 2) return 100;
+    if (uploadedRequiredCount === 1) return 50;
     return 0;
-  }, [isVerified, uploadedRequiredCount, primaryStatus]);
+  }, [isVerified, uploadedRequiredCount]);
 
-  const handleFileSelected = (documentKind, e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const progressSubLabel = useMemo(() => {
+    if (isVerified) return 'Verified';
+    if (uploadedRequiredCount >= 2) return isUnderReview ? 'Under Review' : 'Docs Uploaded';
+    return 'Complete';
+  }, [isVerified, uploadedRequiredCount, isUnderReview]);
+
+  const handleFileSelected = async (documentKind, file, existingDocToReplace = null) => {
+    if (!file || uploadingKind) return;
     setUploadError('');
+    setUploadSuccess('');
 
-    const allowed = ['image/jpeg', 'image/png', 'application/pdf'];
-    if (!allowed.includes(file.type)) {
-      setUploadError('Only PDF, JPG or PNG files (Max 5 MB each) are allowed.');
-      e.target.value = '';
+    if (
+      existingDocToReplace &&
+      existingDocToReplace.originalName === file.name &&
+      existingDocToReplace.sizeBytes === file.size
+    ) {
+      setUploadError('This exact file is already uploaded in this slot. Choose a different file to replace it.');
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      setUploadError('File exceeds maximum 5 MB limit.');
-      e.target.value = '';
+
+    const { error: validationMsg, resolvedMime } = await resolveAndValidateDocumentFile(file);
+    if (validationMsg) {
+      setUploadError(validationMsg);
       return;
     }
 
     setUploadingKind(documentKind);
+    setUploadProgress(20);
     const reader = new FileReader();
+    reader.onprogress = (evt) => {
+      if (evt.lengthComputable) {
+        setUploadProgress(Math.min(70, Math.round((evt.loaded / evt.total) * 70)));
+      }
+    };
     reader.onload = async (evt) => {
       try {
+        setUploadProgress(80);
         const targetVerif = documentKind === 'AADHAAR_CARD' || documentKind === 'PASSPORT' ? idVerif : dlVerif;
         await api.post('/verification/documents', {
           verificationId: targetVerif?.id,
           documentKind,
           originalName: file.name,
-          mimeType: file.type,
+          mimeType: resolvedMime,
           base64Data: evt.target.result,
         });
-        toast('Document uploaded securely to encrypted vault.');
+
+        setUploadProgress(95);
+        // Delete old copy only after replacement succeeded
+        if (existingDocToReplace?.id) {
+          await api.delete(`/verification/documents/${encodeURIComponent(existingDocToReplace.id)}`).catch(() => {});
+        }
+
+        setUploadProgress(100);
+        const msg = existingDocToReplace ? 'Document replaced successfully.' : 'Document uploaded successfully.';
+        setUploadSuccess(msg);
+        toast(msg);
         await loadData();
       } catch (err) {
-        setUploadError(err.message || 'Document upload failed.');
+        setUploadError(err.isNetworkError ? 'Network connection error while uploading document.' : (err.message || 'Upload failed.'));
       } finally {
         setUploadingKind('');
-        e.target.value = '';
+        setUploadProgress(0);
       }
+    };
+    reader.onerror = () => {
+      setUploadError('Invalid or corrupted document.');
+      setUploadingKind('');
+      setUploadProgress(0);
     };
     reader.readAsDataURL(file);
   };
@@ -224,40 +378,41 @@ export default function RiderVerificationPanel({ onVerificationUpdated }) {
   const handleViewDocument = async (doc) => {
     setPreviewError('');
     setPreviewDoc(doc);
-    if (previewBlobUrl) {
+    if (previewBlobUrl && previewBlobUrl.startsWith('blob:')) {
       URL.revokeObjectURL(previewBlobUrl);
-      setPreviewBlobUrl('');
     }
+    setPreviewBlobUrl('');
     try {
-      const res = await fetch(`/api/verification/documents/${encodeURIComponent(doc.id)}/access`, {
-        credentials: 'include',
-      });
-      if (!res.ok) {
-        const j = await res.json().catch(() => null);
-        throw new Error(j?.error?.message || `Unable to open document (${res.status})`);
+      const res = await fetchAuthorizedDocResource(doc.id);
+      if (res.type === 'signedUrl') {
+        window.open(res.url, '_blank', 'noopener,noreferrer');
+        setPreviewDoc(null);
+        return;
       }
-      const ct = res.headers.get('content-type') || '';
-      if (ct.includes('application/json')) {
-        const j = await res.json();
-        if (j?.data?.signedUrl) {
-          window.open(j.data.signedUrl, '_blank', 'noopener,noreferrer');
-          setPreviewDoc(null);
-          return;
-        }
-      }
-      const blob = await res.blob();
-      setPreviewBlobUrl(URL.createObjectURL(blob));
+      setPreviewBlobUrl(res.url);
     } catch (err) {
       setPreviewError(err.message || 'Unable to preview document.');
     }
   };
 
-  const handleDeleteDocument = async (doc) => {
-    setDeletingId(doc.id);
+  const handleClosePreview = () => {
+    setPreviewDoc(null);
+    setPreviewError('');
+    if (previewBlobUrl && previewBlobUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(previewBlobUrl);
+    }
+    setPreviewBlobUrl('');
+  };
+
+  const handleConfirmDeleteDocument = async () => {
+    if (!confirmDeleteDoc || deletingId) return;
+    setDeletingId(confirmDeleteDoc.id);
     setUploadError('');
+    setUploadSuccess('');
     try {
-      await api.delete(`/verification/documents/${encodeURIComponent(doc.id)}`);
-      toast('Document removed from vault.');
+      await api.delete(`/verification/documents/${encodeURIComponent(confirmDeleteDoc.id)}`);
+      setConfirmDeleteDoc(null);
+      toast('Document deleted from private vault.');
       await loadData();
     } catch (err) {
       setUploadError(err.message || 'Failed to delete document.');
@@ -266,63 +421,69 @@ export default function RiderVerificationPanel({ onVerificationUpdated }) {
     }
   };
 
-  const handleOpenSubmit = () => {
-    setSubmitError('');
-    if (uploadedRequiredCount === 0) {
-      setUploadError('Please upload your required identity & driving licence documents before submitting.');
-      return;
-    }
-    setIssuingCountry(identityType === 'INDIAN' ? 'IN' : (issuingCountry === 'IN' ? 'US' : issuingCountry));
-    setShowSubmitModal(true);
-  };
+  const handleDirectSubmit = async () => {
+    if (submitting || uploadingKind) return;
+    setUploadError('');
+    setUploadSuccess('');
 
-  const handleConfirmVerificationSubmit = async (e) => {
-    e.preventDefault();
-    setSubmitError('');
-    if (!consentGiven) {
-      setSubmitError('Explicit consent is required before submitting verification.');
+    const missing = requiredSlots.filter((s) => !docByKind[s.documentKind]).map((s) => s.title);
+    if (missing.length > 0) {
+      setUploadError(`Missing required document${missing.length > 1 ? 's' : ''}: ${missing.join(' and ')}.`);
       return;
     }
+
+    if (!consentGiven) {
+      setUploadError('Please confirm the verification consent checkbox before submitting.');
+      return;
+    }
+
+    const dlDoc = docByKind[identityType === 'FOREIGN' ? 'FOREIGN_DRIVING_LICENCE' : 'DRIVING_LICENCE_FRONT'];
+    const idDoc = docByKind[identityType === 'FOREIGN' ? 'PASSPORT' : 'AADHAAR_CARD'];
+    if (!dlDoc?.id || !idDoc?.id) {
+      setUploadError('Missing backend document reference. Please re-upload your required documents.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const res = await api.post('/verification/submit', {
         kind: 'DRIVING_LICENCE',
+        submissionMode: 'DOCUMENTS',
         riderResidency: identityType,
-        issuingCountry: issuingCountry.trim().toUpperCase(),
+        issuingCountry: identityType === 'INDIAN' ? 'IN' : 'US',
         documentType: 'DRIVING_LICENCE',
-        documentReference: docRefInput.trim(),
-        licenceClass: licenceClass.trim() || 'MCWG',
-        expiresAt: expiresAt || undefined,
-        hasIdp: identityType === 'FOREIGN' ? hasIdp : undefined,
-        idpReference: identityType === 'FOREIGN' && idpReference.trim() ? idpReference.trim() : undefined,
-        hasHomeMotorcycleEndorsement: identityType === 'FOREIGN' ? hasHomeMotorcycleEndorsement : undefined,
-        intendedStayDays: identityType === 'FOREIGN' ? Number(intendedStayDays) || 14 : undefined,
+        documentReference: dlDoc.id,
+        documentIds: [dlDoc.id, idDoc.id],
         consentGiven: true,
         consentVersion: 'dpdp-kyc-v2026.1',
         consentPurpose: 'Verify rider identity and motorcycle driving eligibility prior to vehicle rental handover.',
       });
-      setShowSubmitModal(false);
-      toast(`Verification submitted — Status: ${(res?.status || 'NEEDS_MANUAL_REVIEW').replace(/_/g, ' ')}`);
+      setSubmissionReceipt({
+        referenceId: res?.id || dlVerif?.id || 'SUBMITTED',
+        submittedAt: res?.consentedAt || new Date().toISOString(),
+        status: 'Under Review',
+      });
+      setUploadSuccess('Documents Submitted Successfully!');
+      toast('Documents Submitted Successfully! Your documents are now under review.');
       await loadData();
     } catch (err) {
-      setSubmitError(err.message || 'Failed to submit verification.');
+      setUploadError(
+        err.isNetworkError
+          ? 'Network error while submitting documents. Please check your connection and retry.'
+          : (err.message || 'Failed to submit verification.')
+      );
     } finally {
       setSubmitting(false);
     }
   };
 
-  // Ring geometry for 112x112 SVG donut
-  const radius = 44;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference - (progressPct / 100) * circumference;
-
   return (
     <section className="doc-verify-shell" aria-label="Documents & Verification">
-      {/* A. DOCUMENTS PAGE HEADER */}
+      {/* 1. PAGE HEADING & STATUS BADGE */}
       <div className="doc-verify-header">
         <div className="doc-verify-header-left">
           <div className="doc-verify-header-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
               <polyline points="14 2 14 8 20 8" />
               <line x1="8" y1="13" x2="16" y2="13" />
@@ -358,539 +519,216 @@ export default function RiderVerificationPanel({ onVerificationUpdated }) {
         </div>
       )}
 
-      {/* B / C / D: THREE-COLUMN GRID */}
+      {/* CENTER WORKSPACE + INDEPENDENT RIGHT PANEL */}
       <div className="doc-verify-grid">
-        {/* LEFT SIDEBAR */}
-        <aside className="doc-sidebar-card" aria-label="Verification sections">
-          <button
-            type="button"
-            className={`doc-side-item ${sidebarTab === 'verification' ? 'active' : ''}`}
-            onClick={() => setSidebarTab('verification')}
-          >
-            <span className="doc-side-icon">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                <polyline points="14 2 14 8 20 8" />
-                <line x1="9" y1="13" x2="15" y2="13" />
-                <line x1="9" y1="17" x2="12" y2="17" />
-              </svg>
-            </span>
-            <span className="doc-side-text">
-              <strong>Document Verification</strong>
-              <small>Upload &amp; verify your ID</small>
-            </span>
-          </button>
+        <div className="doc-main-col">
+          {/* 3-STEP HORIZONTAL PROGRESS STEPPER */}
+          <div className="doc-stepper-bar" aria-label="Verification Steps">
+            <div className={`doc-stepper-item ${isVerified || isUnderReview ? 'is-done' : 'is-active'}`}>
+              <span className="doc-stepper-num" aria-hidden="true">
+                {isVerified || isUnderReview ? '✓' : '1'}
+              </span>
+              <div className="doc-stepper-copy">
+                <strong>Upload Documents</strong>
+                <small>Add required documents</small>
+              </div>
+            </div>
 
-          <button
-            type="button"
-            className={`doc-side-item ${sidebarTab === 'status' ? 'active' : ''}`}
-            onClick={() => setSidebarTab('status')}
-          >
-            <span className="doc-side-icon">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                <polyline points="9 12 11 14 15 10" />
-              </svg>
-            </span>
-            <span className="doc-side-text">
-              <strong>Verification Status</strong>
-              <small>Track your verification progress</small>
-            </span>
-          </button>
+            <span className="doc-stepper-arrow" aria-hidden="true">›</span>
 
-          <button
-            type="button"
-            className={`doc-side-item ${sidebarTab === 'guidelines' ? 'active' : ''}`}
-            onClick={() => setSidebarTab('guidelines')}
-          >
-            <span className="doc-side-icon">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+            <div className={`doc-stepper-item ${isVerified ? 'is-done' : (isUnderReview || isResubmission) ? 'is-active' : ''}`}>
+              <span className="doc-stepper-num" aria-hidden="true">
+                {isVerified ? '✓' : '2'}
+              </span>
+              <div className="doc-stepper-copy">
+                <strong>Review &amp; Verify</strong>
+                <small>We verify your documents</small>
+              </div>
+            </div>
+
+            <span className="doc-stepper-arrow" aria-hidden="true">›</span>
+
+            <div className={`doc-stepper-item ${isVerified ? 'is-done' : ''}`}>
+              <span className="doc-stepper-num" aria-hidden="true">
+                {isVerified ? '✓' : '3'}
+              </span>
+              <div className="doc-stepper-copy">
+                <strong>Get Verified</strong>
+                <small>Start booking rides</small>
+              </div>
+            </div>
+          </div>
+
+          <IdentityTypeSelector
+            identityType={identityType}
+            onSelectIdentity={handleSelectIdentity}
+          />
+
+          {hiddenAlternateDocNotice && (
+            <div className="doc-info-notice" role="status">
+              {hiddenAlternateDocNotice}
+            </div>
+          )}
+
+          <div className="doc-main-card">
+            <div className="doc-section-block">
+              <div className="doc-upload-section-head">
+                <span className="doc-upload-section-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M16 16l-4-4-4 4" />
+                    <path d="M12 12v9" />
+                    <path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3" />
+                  </svg>
+                </span>
+                <h3 className="doc-section-heading" style={{ margin: 0 }}>Upload Required Documents</h3>
+              </div>
+
+              {uploadError && (
+                <div className="doc-error-alert" role="alert" style={{ marginTop: '12px', marginBottom: '12px' }}>
+                  <span>{uploadError}</span>
+                </div>
+              )}
+              {uploadSuccess && (
+                <div className="doc-success-alert" role="status" style={{ marginTop: '12px', marginBottom: '12px' }}>
+                  <span>✓ {uploadSuccess}</span>
+                </div>
+              )}
+
+              <div className="doc-cards-grid" style={{ marginTop: '14px' }}>
+                {requiredSlots.map((slot) => (
+                  <DocumentUploadCard
+                    key={slot.documentKind}
+                    slot={slot}
+                    doc={docByKind[slot.documentKind]}
+                    slotVerif={slot.verifKind === 'IDENTITY' ? idVerif : dlVerif}
+                    thumbUrl={docByKind[slot.documentKind] ? thumbUrls[docByKind[slot.documentKind].id] : ''}
+                    loading={loading}
+                    isUploadingThis={uploadingKind === slot.documentKind}
+                    uploadProgress={uploadProgress}
+                    deletingId={deletingId}
+                    isUnderReview={isUnderReview}
+                    formatUploadDate={formatUploadDate}
+                    onFileSelected={handleFileSelected}
+                    onPreview={handleViewDocument}
+                    onRequestDelete={setConfirmDeleteDoc}
+                  />
+                ))}
+              </div>
+            </div>
+
+            {(submissionReceipt || isUnderReview) && (
+              <div className="doc-submission-banner" role="status" aria-live="polite">
+                <div className="doc-submission-banner-head">
+                  <span className="doc-submission-check" aria-hidden="true">✓</span>
+                  <div>
+                    <strong>Documents Submitted Successfully!</strong>
+                    <p>Your identity documents have been received by RYVON and are awaiting verification.</p>
+                  </div>
+                </div>
+                <div className="doc-submission-badges">
+                  <span className="doc-sub-badge is-green">✓ Documents Submitted</span>
+                  <span className="doc-sub-badge is-green">✓ Submission Received</span>
+                  <span className="doc-sub-badge is-amber">⏳ Verification Under Review</span>
+                </div>
+                <div className="doc-submission-meta">
+                  <span>
+                    <strong>Submission Date:</strong>{' '}
+                    {formatUploadDate(submissionReceipt?.submittedAt || dlVerif?.consentedAt || dlVerif?.updatedAt)}
+                  </span>
+                  <span>
+                    <strong>Reference ID:</strong>{' '}
+                    <code>{String(submissionReceipt?.referenceId || dlVerif?.id || 'PENDING').slice(0, 14)}</code>
+                  </span>
+                  <span>
+                    <strong>Current Status:</strong> Under Review
+                  </span>
+                </div>
+                {submissionReceipt && (
+                  <button
+                    type="button"
+                    className="doc-action-chip"
+                    onClick={() => setSubmissionReceipt(null)}
+                    style={{ width: 'fit-content', marginTop: '4px' }}
+                  >
+                    ← Return to Documents &amp; Verification
+                  </button>
+                )}
+              </div>
+            )}
+
+            {uploadedRequiredCount >= 2 && !isVerified && !isUnderReview && (
+              <div className="doc-submit-wrap">
+                <label className="doc-inline-consent-row">
+                  <input
+                    type="checkbox"
+                    checked={consentGiven}
+                    onChange={(e) => setConsentGiven(e.target.checked)}
+                  />
+                  <span>
+                    I confirm my uploaded documents are genuine and consent (dpdp-kyc-v2026.1) to RYVON reviewing them for rental eligibility. Original documents will be checked at pickup.
+                  </span>
+                </label>
+                <button
+                  type="button"
+                  className="doc-submit-btn"
+                  onClick={handleDirectSubmit}
+                  disabled={submitting || Boolean(uploadingKind)}
+                >
+                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                    <polyline points="9 12 11 14 15 10" />
+                  </svg>
+                  <span>{submitting ? 'Submitting Documents...' : 'Submit for Verification'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 4. BOTTOM DOCUMENT UPLOAD GUIDELINES */}
+          <div className="doc-note-banner">
+            <span className="doc-note-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <circle cx="12" cy="12" r="10" />
                 <line x1="12" y1="16" x2="12" y2="12" />
                 <line x1="12" y1="8" x2="12.01" y2="8" />
               </svg>
             </span>
-            <span className="doc-side-text">
-              <strong>Guidelines</strong>
-              <small>Accepted documents &amp; rules</small>
+            <span>
+              <strong>Note:</strong> Upload clear, valid, and non-edited documents. Only PDF, JPG, JPEG or PNG (Max 5 MB each) are allowed.
             </span>
-          </button>
-        </aside>
-
-        {/* CENTRAL PANEL */}
-        <div className="doc-main-card">
-          {sidebarTab === 'verification' && (
-            <>
-              <div className="doc-section-block">
-                <h3 className="doc-section-heading">Select Your Identity Type</h3>
-                <div className="doc-identity-row">
-                  <button
-                    type="button"
-                    className={`doc-identity-card ${identityType === 'INDIAN' ? 'selected' : ''}`}
-                    onClick={() => handleSelectIdentity('INDIAN')}
-                    aria-pressed={identityType === 'INDIAN'}
-                  >
-                    <div className="doc-identity-left">
-                      <span className="doc-identity-flag" aria-hidden="true">
-                        <svg viewBox="0 0 36 24" width="34" height="22">
-                          <rect width="36" height="8" y="0" fill="#FF9933" rx="2" />
-                          <rect width="36" height="8" y="8" fill="#FFFFFF" />
-                          <rect width="36" height="8" y="16" fill="#138808" rx="2" />
-                          <circle cx="18" cy="12" r="3" fill="none" stroke="#000080" strokeWidth="1" />
-                        </svg>
-                      </span>
-                      <span className="doc-identity-copy">
-                        <strong>Indian Resident</strong>
-                        <small>Verify using Driving Licence &amp; Aadhaar Card</small>
-                      </span>
-                    </div>
-                    <span className={`doc-radio-circle ${identityType === 'INDIAN' ? 'checked' : ''}`} aria-hidden="true">
-                      {identityType === 'INDIAN' && (
-                        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                          <polyline points="20 6 9 17 4 12" />
-                        </svg>
-                      )}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`doc-identity-card ${identityType === 'FOREIGN' ? 'selected' : ''}`}
-                    onClick={() => handleSelectIdentity('FOREIGN')}
-                    aria-pressed={identityType === 'FOREIGN'}
-                  >
-                    <div className="doc-identity-left">
-                      <span className="doc-identity-globe" aria-hidden="true">
-                        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                          <circle cx="12" cy="12" r="10" />
-                          <line x1="2" y1="12" x2="22" y2="12" />
-                          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-                        </svg>
-                      </span>
-                      <span className="doc-identity-copy">
-                        <strong>Foreigner / International Rider</strong>
-                        <small>Verify using a valid Government ID (Passport / National ID)</small>
-                      </span>
-                    </div>
-                    <span className={`doc-radio-circle ${identityType === 'FOREIGN' ? 'checked' : ''}`} aria-hidden="true">
-                      {identityType === 'FOREIGN' && (
-                        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                          <polyline points="20 6 9 17 4 12" />
-                        </svg>
-                      )}
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="doc-section-block" style={{ marginTop: '18px' }}>
-                <h3 className="doc-section-heading">Upload Required Documents</h3>
-
-                {uploadError && (
-                  <div className="doc-error-alert" role="alert" style={{ marginBottom: '12px' }}>
-                    <span>{uploadError}</span>
-                  </div>
-                )}
-
-                <div className="doc-cards-grid">
-                  {requiredSlots.map((slot) => {
-                    const doc = docByKind[slot.documentKind];
-                    const isUploadingThis = uploadingKind === slot.documentKind;
-                    return (
-                      <div key={slot.documentKind} className="doc-upload-card">
-                        <div className="doc-upload-card-head">
-                          <div className="doc-upload-card-title-row">
-                            <span className="doc-card-type-icon" aria-hidden="true">
-                              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                                <rect x="2" y="4" width="20" height="16" rx="2" />
-                                <circle cx="8" cy="10" r="2" />
-                                <path d="M5 16c.6-1.5 2-2 3-2s2.4.5 3 2" />
-                                <line x1="14" y1="9" x2="19" y2="9" />
-                                <line x1="14" y1="13" x2="19" y2="13" />
-                              </svg>
-                            </span>
-                            <div className="doc-card-meta-copy">
-                              <strong>{slot.title}</strong>
-                              <small>{slot.description}</small>
-                            </div>
-                          </div>
-                          <span className="doc-mandatory-badge">Mandatory</span>
-                        </div>
-
-                        {doc ? (
-                          <div className="doc-file-preview-box">
-                            <DocumentCardThumb doc={doc} docKind={slot.documentKind} />
-                            <div className="doc-file-info">
-                              <span className="doc-uploaded-flag">
-                                <span className="doc-uploaded-dot" aria-hidden="true">✓</span> Uploaded
-                              </span>
-                              <span className="doc-file-name" title={doc.originalName}>
-                                {doc.originalName}
-                              </span>
-                              <span className="doc-file-size">
-                                ({Math.max(1, Math.round((doc.sizeBytes || 0) / 1024))} KB)
-                              </span>
-                            </div>
-                            <div className="doc-file-actions">
-                              <button
-                                type="button"
-                                className="doc-circle-action"
-                                title="View document"
-                                aria-label={`View ${slot.title}`}
-                                onClick={() => handleViewDocument(doc)}
-                              >
-                                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                                  <circle cx="12" cy="12" r="3" />
-                                </svg>
-                              </button>
-                              <button
-                                type="button"
-                                className="doc-circle-action danger"
-                                title="Delete document"
-                                aria-label={`Delete ${slot.title}`}
-                                disabled={deletingId === doc.id}
-                                onClick={() => handleDeleteDocument(doc)}
-                              >
-                                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                  <polyline points="3 6 5 6 21 6" />
-                                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                                  <path d="M10 11v6" />
-                                  <path d="M14 11v6" />
-                                  <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
-                                </svg>
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="doc-file-empty-box">
-                            <div className="doc-file-empty-copy">
-                              <strong>{loading ? 'Checking vault...' : 'No file uploaded yet'}</strong>
-                              <small>PDF, JPG or PNG (Max 5 MB)</small>
-                            </div>
-                            <label className="doc-upload-trigger-btn">
-                              {isUploadingThis ? 'Uploading...' : '+ Upload File'}
-                              <input
-                                type="file"
-                                accept=".pdf,.jpg,.jpeg,.png"
-                                disabled={isUploadingThis}
-                                style={{ display: 'none' }}
-                                onChange={(e) => handleFileSelected(slot.documentKind, e)}
-                              />
-                            </label>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* D. DOCUMENT UPLOAD INFO BANNER */}
-              <div className="doc-note-banner">
-                <span className="doc-note-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="12" cy="12" r="10" />
-                    <line x1="12" y1="16" x2="12" y2="12" />
-                    <line x1="12" y1="8" x2="12.01" y2="8" />
-                  </svg>
-                </span>
-                <span>
-                  <strong>Note:</strong> Upload clear, valid, and non-edited documents. Only PDF, JPG or PNG (Max 5 MB each) are allowed.
-                </span>
-              </div>
-
-              {/* E. SUBMIT FOR VERIFICATION BUTTON */}
-              <div className="doc-submit-wrap">
-                <button type="button" className="doc-submit-btn" onClick={handleOpenSubmit}>
-                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                    <polyline points="9 12 11 14 15 10" />
-                  </svg>
-                  <span>Submit for Verification</span>
-                </button>
-              </div>
-            </>
-          )}
-
-          {sidebarTab === 'status' && (
-            <div className="doc-subview-panel">
-              <div className="doc-subview-head">
-                <h3 className="doc-section-heading" style={{ margin: 0 }}>Live Verification Status &amp; Audit Records</h3>
-                <button type="button" className="btn btn-outline btn-sm" onClick={() => setSidebarTab('verification')}>
-                  ← Back to Documents
-                </button>
-              </div>
-              {verifications.length === 0 ? (
-                <p className="muted" style={{ fontSize: '13px' }}>
-                  No verification submission recorded yet. Upload your documents under Document Verification and click Submit for Verification.
-                </p>
-              ) : (
-                <div className="doc-status-records-list">
-                  {verifications.map((v) => (
-                    <div key={v.id} className="doc-status-record-card">
-                      <div className="doc-status-record-top">
-                        <strong>{v.kind === 'DRIVING_LICENCE' ? 'Driving Licence Eligibility' : 'Identity Verification'}</strong>
-                        <span className={`doc-status-tag ${(STATUS_META[v.status] || STATUS_META.NOT_STARTED).badgeCls}`}>
-                          {v.status.replace(/_/g, ' ')}
-                        </span>
-                      </div>
-                      <div className="doc-status-record-meta">
-                        <span>Residency: {v.riderResidency} ({v.issuingCountry})</span>
-                        <span>Ref: {v.documentRefMasked || '—'}</span>
-                        <span>Class: {v.licenceClass || '—'}</span>
-                        <span>Provider: {v.providerName || 'Pending'}</span>
-                      </div>
-                      {v.reviewerNotes && <p className="muted" style={{ margin: '6px 0 0', fontSize: '12px' }}>{v.reviewerNotes}</p>}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {sidebarTab === 'guidelines' && (
-            <div className="doc-subview-panel">
-              <div className="doc-subview-head">
-                <h3 className="doc-section-heading" style={{ margin: 0 }}>Accepted Documents &amp; Compliance Rules</h3>
-                <button type="button" className="btn btn-outline btn-sm" onClick={() => setSidebarTab('verification')}>
-                  ← Back to Documents
-                </button>
-              </div>
-              <ul className="doc-guidelines-list">
-                <li>
-                  <strong>Indian Residents:</strong> Provide a valid motorcycle driving licence (MCWG) and government photo identity. Optional Aadhaar verification uses authorized OVSE flows only; raw 12-digit numbers are never stored in application tables or browser storage.
-                </li>
-                <li>
-                  <strong>Foreign / International Riders:</strong> Provide a valid Passport/National ID and home motorcycle driving licence (plus International Driving Permit where required under CMVR). All international submissions route to staff manual verification.
-                </li>
-                <li>
-                  <strong>In-Person Handover Verification:</strong> Uploaded files initiate pre-check only. Original physical documents are inspected in person by hub staff before vehicle handover.
-                </li>
-                <li>
-                  <strong>Security &amp; Retention:</strong> Only PDF, JPG, or PNG files up to 5 MB are stored in private encrypted storage (`{capabilities?.storage?.provider || 'local_private'}`). Image EXIF/GPS metadata is automatically stripped on upload.
-                </li>
-              </ul>
-            </div>
-          )}
+          </div>
         </div>
 
-        {/* RIGHT PROGRESS & SECURITY COLUMN */}
+        {/* INDEPENDENT RIGHT PANEL */}
         <aside className="doc-right-stack">
-          <div className="doc-progress-card">
-            <h3 className="doc-section-heading" style={{ marginBottom: '12px' }}>Verification Progress</h3>
-
-            <div className="doc-progress-ring-wrap">
-              <svg className="doc-progress-ring" width="112" height="112" viewBox="0 0 112 112">
-                <circle
-                  className="doc-ring-track"
-                  cx="56"
-                  cy="56"
-                  r={radius}
-                  fill="none"
-                  strokeWidth="10"
-                />
-                <circle
-                  className="doc-ring-fill"
-                  cx="56"
-                  cy="56"
-                  r={radius}
-                  fill="none"
-                  strokeWidth="10"
-                  strokeLinecap="round"
-                  strokeDasharray={circumference}
-                  strokeDashoffset={dashOffset}
-                  transform="rotate(-90 56 56)"
-                />
-              </svg>
-              <div className="doc-ring-center">
-                <strong>{progressPct}%</strong>
-                <span>Complete</span>
-              </div>
-            </div>
-
-            <div className="doc-progress-steps">
-              <div className="doc-progress-step-row">
-                <div className="doc-step-left">
-                  <span className={`doc-step-dot ${uploadedRequiredCount > 0 ? 'done' : 'idle'}`} aria-hidden="true">
-                    {uploadedRequiredCount > 0 ? '✓' : ''}
-                  </span>
-                  <span>Document Uploaded</span>
-                </div>
-                <strong className="doc-step-right-val">{uploadedRequiredCount} / 2</strong>
-              </div>
-
-              <div className="doc-progress-step-row">
-                <div className="doc-step-left">
-                  <span className={`doc-step-dot ${isUnderReview ? 'active' : isVerified ? 'done' : 'idle'}`} aria-hidden="true">
-                    {isUnderReview ? '!' : isVerified ? '✓' : ''}
-                  </span>
-                  <span>Under Review</span>
-                </div>
-                {isUnderReview ? (
-                  <span className="doc-progress-pill-amber">In Progress</span>
-                ) : isVerified ? (
-                  <span className="doc-progress-pill-green">Done</span>
-                ) : (
-                  <span className="doc-step-right-muted">Pending</span>
-                )}
-              </div>
-
-              <div className="doc-progress-step-row last">
-                <div className="doc-step-left">
-                  <span className={`doc-step-dot ${isVerified ? 'done' : 'idle'}`} aria-hidden="true">
-                    {isVerified ? '✓' : ''}
-                  </span>
-                  <span>Verification Completed</span>
-                </div>
-                <span className={isVerified ? 'doc-progress-pill-green' : 'doc-step-right-muted'}>
-                  {isVerified ? 'Verified' : ['REJECTED', 'EXPIRED', 'RESUBMISSION_REQUIRED'].includes(primaryStatus) ? 'Action Needed' : 'Pending'}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="doc-security-card">
-            <div className="doc-security-title-row">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-              </svg>
-              <strong>Your Documents are Secure</strong>
-            </div>
-            <ul className="doc-security-list">
-              <li><span className="doc-sec-check">✓</span> End-to-end encrypted storage.</li>
-              <li><span className="doc-sec-check">✓</span> Used only for identity verification.</li>
-              <li><span className="doc-sec-check">✓</span> Complies with data privacy standards.</li>
-            </ul>
-          </div>
+          <VerificationProgress
+            progressPct={progressPct}
+            progressSubLabel={progressSubLabel}
+            uploadedRequiredCount={uploadedRequiredCount}
+            isUnderReview={isUnderReview}
+            isVerified={isVerified}
+            isResubmission={isResubmission}
+          />
+          <DocumentSecurityCard />
+          <NeedHelpCard />
         </aside>
       </div>
 
-      {/* DOCUMENT VIEW PREVIEW MODAL */}
-      {previewDoc && (
-        <div className="profile-modal-overlay" role="dialog" aria-modal="true" aria-label="Document Preview" onClick={() => setPreviewDoc(null)}>
-          <div className="profile-modal-dialog" style={{ maxWidth: '640px' }} onClick={(e) => e.stopPropagation()}>
-            <div className="profile-modal-header">
-              <h3 className="profile-modal-title">{previewDoc.originalName}</h3>
-              <button type="button" className="btn-modal-close-x" onClick={() => setPreviewDoc(null)}>✕</button>
-            </div>
-            {previewError ? (
-              <div className="doc-error-alert" role="alert">{previewError}</div>
-            ) : !previewBlobUrl ? (
-              <p className="muted" style={{ fontSize: '13px' }}>Loading encrypted document preview...</p>
-            ) : previewDoc.mimeType === 'application/pdf' ? (
-              <iframe title={previewDoc.originalName} src={previewBlobUrl} style={{ width: '100%', height: '420px', border: '1px solid var(--line)', borderRadius: '10px' }} />
-            ) : (
-              <img src={previewBlobUrl} alt={previewDoc.originalName} style={{ maxWidth: '100%', maxHeight: '440px', borderRadius: '10px', display: 'block', margin: '0 auto' }} />
-            )}
-          </div>
-        </div>
-      )}
+      <DocumentPreviewModal
+        key={previewDoc?.id || 'closed'}
+        previewDoc={previewDoc}
+        previewBlobUrl={previewBlobUrl}
+        previewError={previewError}
+        formatUploadDate={formatUploadDate}
+        onClose={handleClosePreview}
+      />
 
-      {/* SUBMIT FOR VERIFICATION CONSENT MODAL */}
-      {showSubmitModal && (
-        <div className="profile-modal-overlay" role="dialog" aria-modal="true" aria-label="Submit Documents for Verification" onClick={() => setShowSubmitModal(false)}>
-          <div className="profile-modal-dialog" onClick={(e) => e.stopPropagation()}>
-            <div className="profile-modal-header">
-              <h3 className="profile-modal-title">Submit Documents for Verification</h3>
-              <button type="button" className="btn-modal-close-x" onClick={() => setShowSubmitModal(false)}>✕</button>
-            </div>
-            <form onSubmit={handleConfirmVerificationSubmit} style={{ display: 'grid', gap: '12px' }}>
-              {submitError && <div className="doc-error-alert" role="alert">{submitError}</div>}
-              <div className="profile-modal-grid-fields">
-                <div className="profile-modal-field">
-                  <label className="profile-modal-label">Driving Licence Number</label>
-                  <input
-                    type="text"
-                    required
-                    minLength={4}
-                    maxLength={40}
-                    className="profile-modal-input"
-                    placeholder="e.g. KA0120200012345"
-                    value={docRefInput}
-                    onChange={(e) => setDocRefInput(e.target.value)}
-                  />
-                </div>
-                <div className="profile-modal-field">
-                  <label className="profile-modal-label">Issuing Country (ISO)</label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={3}
-                    className="profile-modal-input"
-                    value={issuingCountry}
-                    onChange={(e) => setIssuingCountry(e.target.value.toUpperCase())}
-                  />
-                </div>
-                <div className="profile-modal-field">
-                  <label className="profile-modal-label">Motorcycle Licence Class</label>
-                  <input
-                    type="text"
-                    className="profile-modal-input"
-                    value={licenceClass}
-                    onChange={(e) => setLicenceClass(e.target.value)}
-                  />
-                </div>
-                <div className="profile-modal-field">
-                  <label className="profile-modal-label">Licence Expiry Date</label>
-                  <input
-                    type="date"
-                    className="profile-modal-input"
-                    value={expiresAt}
-                    onChange={(e) => setExpiresAt(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              {identityType === 'FOREIGN' && (
-                <div style={{ display: 'grid', gap: '8px', fontSize: '12.5px', padding: '10px', borderRadius: '10px', border: '1px solid var(--line)' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <input type="checkbox" checked={hasHomeMotorcycleEndorsement} onChange={(e) => setHasHomeMotorcycleEndorsement(e.target.checked)} />
-                    Home licence includes motorcycle endorsement
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <input type="checkbox" checked={hasIdp} onChange={(e) => setHasIdp(e.target.checked)} />
-                    Holding valid International Driving Permit (IDP)
-                  </label>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                    <input
-                      type="text"
-                      className="profile-modal-input"
-                      placeholder="IDP Reference (optional)"
-                      value={idpReference}
-                      onChange={(e) => setIdpReference(e.target.value)}
-                    />
-                    <input
-                      type="number"
-                      min={1}
-                      max={730}
-                      className="profile-modal-input"
-                      placeholder="Stay days"
-                      value={intendedStayDays}
-                      onChange={(e) => setIntendedStayDays(e.target.value)}
-                    />
-                  </div>
-                </div>
-              )}
-
-              <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
-                <input type="checkbox" checked={consentGiven} onChange={(e) => setConsentGiven(e.target.checked)} style={{ marginTop: '2px' }} />
-                <span>
-                  I consent (dpdp-kyc-v2026.1) to RYVON verifying my driving eligibility and reviewing my uploaded documents for rental compliance. Original documents will be checked at pickup.
-                </span>
-              </label>
-
-              <div className="profile-modal-actions-row">
-                <button type="button" className="btn-modal-cancel" onClick={() => setShowSubmitModal(false)}>Cancel</button>
-                <button type="submit" className="btn-modal-save" disabled={submitting}>
-                  {submitting ? 'Submitting...' : 'Confirm & Submit'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <DocumentDeleteConfirmation
+        confirmDeleteDoc={confirmDeleteDoc}
+        deletingId={deletingId}
+        onCancel={() => setConfirmDeleteDoc(null)}
+        onConfirm={handleConfirmDeleteDocument}
+      />
     </section>
   );
 }

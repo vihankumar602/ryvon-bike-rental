@@ -83,6 +83,166 @@ router.post('/submit', requireCsrf, validate({ body: schemas.submitVerification 
     });
   }
 
+  // Direct document-vault submission (no redundant second modal required)
+  if (input.submissionMode === 'DOCUMENTS' || !input.documentReference || Array.isArray(input.documentIds)) {
+    const activeDocs = await prisma.verificationDocument.findMany({
+      where: { userId: req.user.id, deletedAt: null },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (Array.isArray(input.documentIds) && input.documentIds.length > 0) {
+      const ownedIds = new Set(activeDocs.map((d) => d.id));
+      const invalidId = input.documentIds.find((id) => !ownedIds.has(id));
+      if (invalidId) {
+        throw badRequest('One or more submitted document references are invalid or no longer in your vault.');
+      }
+    }
+    const docKinds = new Set(activeDocs.map((d) => d.documentKind));
+    const missingKinds = [];
+    if (input.riderResidency === 'FOREIGN') {
+      if (!docKinds.has('PASSPORT')) missingKinds.push('PASSPORT');
+      if (!docKinds.has('FOREIGN_DRIVING_LICENCE') && !docKinds.has('DRIVING_LICENCE_FRONT')) {
+        missingKinds.push('FOREIGN_DRIVING_LICENCE');
+      }
+    } else {
+      if (!docKinds.has('DRIVING_LICENCE_FRONT')) missingKinds.push('DRIVING_LICENCE_FRONT');
+      if (!docKinds.has('AADHAAR_CARD')) missingKinds.push('AADHAAR_CARD');
+    }
+    if (missingKinds.length > 0) {
+      throw badRequest(`Please upload all required documents before submitting (${missingKinds.join(', ')} missing).`);
+    }
+
+    const existingDl = await prisma.riderVerification.findUnique({
+      where: { userId_kind: { userId: req.user.id, kind: 'DRIVING_LICENCE' } },
+    });
+    const latestDocTime = activeDocs.reduce((max, d) => Math.max(max, new Date(d.createdAt).getTime()), 0);
+    const lastConsentTime = existingDl?.consentedAt ? new Date(existingDl.consentedAt).getTime() : 0;
+
+    if (existingDl?.status === 'VERIFIED') {
+      return res.status(409).json({
+        error: { code: 'ALREADY_VERIFIED', message: 'Your identity & driving licence verification is already completed.' },
+        data: existingDl,
+      });
+    }
+    if (
+      (existingDl?.status === 'NEEDS_MANUAL_REVIEW' || existingDl?.status === 'PENDING_PROVIDER') &&
+      latestDocTime <= lastConsentTime
+    ) {
+      return res.status(409).json({
+        error: { code: 'DUPLICATE_SUBMISSION', message: 'Your documents are already submitted and currently under review.' },
+        data: existingDl,
+      });
+    }
+
+    const submittedAt = new Date();
+    const country = input.riderResidency === 'FOREIGN'
+      ? (input.issuingCountry && input.issuingCountry.toUpperCase() !== 'IN' ? input.issuingCountry.toUpperCase() : 'INTL')
+      : 'IN';
+    const dlDoc = input.riderResidency === 'FOREIGN'
+      ? (activeDocs.find((d) => d.documentKind === 'FOREIGN_DRIVING_LICENCE') || activeDocs.find((d) => d.documentKind === 'DRIVING_LICENCE_FRONT'))
+      : activeDocs.find((d) => d.documentKind === 'DRIVING_LICENCE_FRONT');
+    const idDoc = activeDocs.find((d) => d.documentKind === (input.riderResidency === 'FOREIGN' ? 'PASSPORT' : 'AADHAAR_CARD'));
+
+    const dlRecord = await prisma.riderVerification.upsert({
+      where: { userId_kind: { userId: req.user.id, kind: 'DRIVING_LICENCE' } },
+      create: {
+        userId: req.user.id,
+        kind: 'DRIVING_LICENCE',
+        status: 'NEEDS_MANUAL_REVIEW',
+        riderResidency: input.riderResidency,
+        issuingCountry: country,
+        documentType: 'DRIVING_LICENCE',
+        documentRefMasked: dlDoc?.originalName?.slice(0, 24) || 'VAULT_DOC',
+        licenceClass: input.licenceClass || 'MCWG',
+        providerName: 'manual_document_review',
+        consentVersion: input.consentVersion,
+        consentPurpose: input.consentPurpose,
+        consentedAt: submittedAt,
+        reasonCode: 'DOCUMENTS_SUBMITTED_FOR_REVIEW',
+        reviewerNotes: 'Documents received by RYVON and awaiting verification.',
+        inPersonMatchRequired: true,
+      },
+      update: {
+        status: 'NEEDS_MANUAL_REVIEW',
+        riderResidency: input.riderResidency,
+        issuingCountry: country,
+        documentType: 'DRIVING_LICENCE',
+        documentRefMasked: dlDoc?.originalName?.slice(0, 24) || 'VAULT_DOC',
+        licenceClass: input.licenceClass || 'MCWG',
+        providerName: 'manual_document_review',
+        consentVersion: input.consentVersion,
+        consentPurpose: input.consentPurpose,
+        consentedAt: submittedAt,
+        reasonCode: 'DOCUMENTS_SUBMITTED_FOR_REVIEW',
+        reviewerNotes: 'Documents received by RYVON and awaiting verification.',
+      },
+    });
+
+    const idRecord = await prisma.riderVerification.upsert({
+      where: { userId_kind: { userId: req.user.id, kind: 'IDENTITY' } },
+      create: {
+        userId: req.user.id,
+        kind: 'IDENTITY',
+        status: 'NEEDS_MANUAL_REVIEW',
+        riderResidency: input.riderResidency,
+        issuingCountry: country,
+        documentType: input.riderResidency === 'FOREIGN' ? 'PASSPORT' : 'NATIONAL_ID',
+        documentRefMasked: idDoc?.originalName?.slice(0, 24) || 'VAULT_ID',
+        providerName: 'manual_document_review',
+        consentVersion: input.consentVersion,
+        consentPurpose: input.consentPurpose,
+        consentedAt: submittedAt,
+        reasonCode: 'DOCUMENTS_SUBMITTED_FOR_REVIEW',
+        reviewerNotes: 'Identity document received by RYVON and awaiting verification.',
+        inPersonMatchRequired: true,
+      },
+      update: {
+        status: 'NEEDS_MANUAL_REVIEW',
+        riderResidency: input.riderResidency,
+        issuingCountry: country,
+        documentType: input.riderResidency === 'FOREIGN' ? 'PASSPORT' : 'NATIONAL_ID',
+        documentRefMasked: idDoc?.originalName?.slice(0, 24) || 'VAULT_ID',
+        providerName: 'manual_document_review',
+        consentVersion: input.consentVersion,
+        consentPurpose: input.consentPurpose,
+        consentedAt: submittedAt,
+        reasonCode: 'DOCUMENTS_SUBMITTED_FOR_REVIEW',
+        reviewerNotes: 'Identity document received by RYVON and awaiting verification.',
+      },
+    });
+
+    if (dlDoc?.id) {
+      await prisma.verificationDocument.update({
+        where: { id: dlDoc.id },
+        data: { verificationId: dlRecord.id },
+      }).catch(() => {});
+    }
+    if (idDoc?.id) {
+      await prisma.verificationDocument.update({
+        where: { id: idDoc.id },
+        data: { verificationId: idRecord.id },
+      }).catch(() => {});
+    }
+
+    await recordAudit({
+      req,
+      action: 'VERIFICATION_SUBMITTED',
+      resourceType: 'RiderVerification',
+      resourceId: dlRecord.id,
+      metadata: {
+        mode: 'DOCUMENTS',
+        residency: input.riderResidency,
+        status: dlRecord.status,
+        docCount: activeDocs.length,
+      },
+    });
+
+    return res.json({
+      data: dlRecord,
+      submissionRef: dlRecord.id,
+      submittedAt: submittedAt.toISOString(),
+    });
+  }
+
   // Never store raw 12-digit Aadhaar numbers.
   if (input.documentType === 'AADHAAR_OFFLINE_XML') {
     if (/^\d{12}$/.test(input.documentReference.replace(/\s+/g, ''))) {

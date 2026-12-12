@@ -196,7 +196,13 @@ export default function PersonalInfoPanel({
 
             <div className="pi-verif-boxes">
               <div className="pi-verif-mini-card">
-                <div className="pi-verif-ico is-blue" aria-hidden="true">🪪</div>
+                <div className="pi-verif-ico">
+                  <img
+                    src="/assets/documents/driving-licence-symbol.png"
+                    alt="Driving Licence symbol"
+                    className="rp-doc-symbol-img"
+                  />
+                </div>
                 <div className="pi-verif-meta">
                   <strong className="pi-verif-name">Driving Licence (MCWG)</strong>
                   <span className={`pi-inline-badge ${dlPill.cls}`}>
@@ -206,9 +212,15 @@ export default function PersonalInfoPanel({
               </div>
 
               <div className="pi-verif-mini-card">
-                <div className="pi-verif-ico is-rose" aria-hidden="true">🆔</div>
+                <div className="pi-verif-ico">
+                  <img
+                    src={idVerif?.riderResidency === 'FOREIGN' ? '/assets/documents/passport-symbol.jpg' : '/assets/documents/aadhaar-symbol.jpg'}
+                    alt={idVerif?.riderResidency === 'FOREIGN' ? 'Passport symbol' : 'Aadhaar Card symbol'}
+                    className="rp-doc-symbol-img"
+                  />
+                </div>
                 <div className="pi-verif-meta">
-                  <strong className="pi-verif-name">Aadhaar Card</strong>
+                  <strong className="pi-verif-name">{idVerif?.riderResidency === 'FOREIGN' ? 'Passport / National ID' : 'Aadhaar Card'}</strong>
                   <span className={`pi-inline-badge ${idPill.cls}`}>
                     {idPill.icon && <span>{idPill.icon}</span>} {idPill.text}
                   </span>

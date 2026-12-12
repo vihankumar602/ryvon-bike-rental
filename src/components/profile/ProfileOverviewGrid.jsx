@@ -189,7 +189,13 @@ export default function ProfileOverviewGrid({
           <div className="rp-doc-summary-list">
             <div className="rp-doc-summary-item">
               <div className="rp-doc-item-left">
-                <span className="rp-doc-icon-box" aria-hidden="true">🪪</span>
+                <span className="rp-doc-icon-box">
+                  <img
+                    src="/assets/documents/driving-licence-symbol.png"
+                    alt="Driving Licence symbol"
+                    className="rp-doc-symbol-img"
+                  />
+                </span>
                 <div>
                   <strong className="rp-doc-item-title">Driving Licence (MCWG)</strong>
                   <span className="rp-doc-item-sub">Motorcycle driving licence</span>
@@ -200,7 +206,13 @@ export default function ProfileOverviewGrid({
 
             <div className="rp-doc-summary-item">
               <div className="rp-doc-item-left">
-                <span className="rp-doc-icon-box" aria-hidden="true">🛡️</span>
+                <span className="rp-doc-icon-box">
+                  <img
+                    src={idVerif?.riderResidency === 'FOREIGN' ? '/assets/documents/passport-symbol.jpg' : '/assets/documents/aadhaar-symbol.jpg'}
+                    alt="Identity document symbol"
+                    className="rp-doc-symbol-img"
+                  />
+                </span>
                 <div>
                   <strong className="rp-doc-item-title">Aadhaar / Identity ID</strong>
                   <span className="rp-doc-item-sub">Identity verification</span>
