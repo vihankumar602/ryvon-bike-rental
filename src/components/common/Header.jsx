@@ -101,6 +101,7 @@ export default function Header() {
     }
     function handleKeyDown(event) {
       if (event.key === 'Escape') {
+        setMobileMenuOpen(false);
         setUserDropdownOpen(false);
         setNotifOpen(false);
       }
@@ -117,19 +118,50 @@ export default function Header() {
     };
   }, [openModal]);
 
+  useEffect(() => {
+    if (!mobileMenuOpen) {
+      document.body.style.overflow = '';
+      return undefined;
+    }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [mobileMenuOpen]);
+
   const userInitial = user?.name ? user.name.trim().charAt(0).toUpperCase() : (user?.email ? user.email.trim().charAt(0).toUpperCase() : 'R');
   const displayName = user?.name || (user?.email ? user.email.split('@')[0] : 'Rider');
 
   return (
-    <header id="site-header" className="site-header">
-      <div className="container nav">
+    <>
+      {mobileMenuOpen && (
+        <div
+          className="mobile-drawer-overlay"
+          aria-hidden="true"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
+      <header id="site-header" className="site-header">
+        <div className="container nav">
+        <button
+          className="icon-btn menu-toggle"
+          type="button"
+          aria-label="Open menu"
+          aria-expanded={mobileMenuOpen}
+          aria-controls="mobile-navigation"
+          onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+        >
+          ☰
+        </button>
+
         <Link className="brand" to="/">
           <img className="brand-logo" src="/assets/images/ryvon-logo.png" alt="RYVON logo" />
           <span className="brand-text">RYVON</span>
         </Link>
 
-        <ul className={`nav-links ${mobileMenuOpen ? 'open' : ''}`} id="mobile-navigation" style={{ display: mobileMenuOpen ? 'flex' : undefined }}>
-          <li className="mobile-drawer-header" style={{ display: mobileMenuOpen ? 'block' : 'none' }}>
+        <ul className={`nav-links ${mobileMenuOpen ? 'open' : ''}`} id="mobile-navigation">
+          <li className="mobile-drawer-header">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '12px', marginBottom: '12px', borderBottom: '1px solid var(--line)' }}>
               <span className="brand">
                 <img className="brand-logo" src="/assets/images/ryvon-logo.png" alt="RYVON logo" />
@@ -140,41 +172,42 @@ export default function Header() {
           </li>
 
           <li>
-            <Link className={pathname === '/' || pathname === '/index.html' ? 'active' : ''} to="/">Home</Link>
+            <Link className={pathname === '/' || pathname === '/index.html' ? 'active' : ''} to="/" onClick={() => setMobileMenuOpen(false)}>Home</Link>
           </li>
           <li>
-            <Link className={pathname === '/bikes' || pathname.startsWith('/bike') ? 'active' : ''} to="/bikes">Explore Fleet</Link>
+            <Link className={pathname === '/bikes' || pathname.startsWith('/bike') ? 'active' : ''} to="/bikes" onClick={() => setMobileMenuOpen(false)}>Explore Fleet</Link>
           </li>
           <li>
-            <Link className={pathname === '/booking-history' || pathname === '/dashboard' || pathname === '/history' ? 'active' : ''} to="/booking-history">
+            <Link className={pathname === '/booking-history' || pathname === '/dashboard' || pathname === '/history' ? 'active' : ''} to="/booking-history" onClick={() => setMobileMenuOpen(false)}>
               🏍️ My Journeys
             </Link>
           </li>
           <li>
-            <Link className={pathname === '/destinations' || pathname.startsWith('/destination') ? 'active' : ''} to="/destinations">Destinations</Link>
+            <Link className={pathname === '/destinations' || pathname.startsWith('/destination') ? 'active' : ''} to="/destinations" onClick={() => setMobileMenuOpen(false)}>Destinations</Link>
           </li>
           <li>
             <Link
               to="/build-my-ride"
               className={pathname === '/build-my-ride' || pathname === '/ai-build' ? 'active' : ''}
+              onClick={() => setMobileMenuOpen(false)}
             >
               Build My Ride
             </Link>
           </li>
           <li>
-            <Link className={pathname === '/faq' ? 'active' : ''} to="/faq">FAQs</Link>
+            <Link className={pathname === '/faq' ? 'active' : ''} to="/faq" onClick={() => setMobileMenuOpen(false)}>FAQs</Link>
           </li>
           <li>
-            <Link className={pathname === '/contact' ? 'active' : ''} to="/contact">Contact</Link>
+            <Link className={pathname === '/contact' ? 'active' : ''} to="/contact" onClick={() => setMobileMenuOpen(false)}>Contact</Link>
           </li>
 
-          <li className="mobile-drawer-controls" style={{ display: mobileMenuOpen ? 'block' : 'none' }}>
-            <div className="mobile-controls-wrap" style={{ display: 'grid', gap: '10px', marginTop: '16px', paddingTop: '16px', borderTop: '1px solid var(--line)' }}>
+          <li className="mobile-drawer-controls">
+            <div className="mobile-controls-wrap" style={{ display: 'grid', gap: '10px', marginTop: '14px', paddingTop: '14px', borderTop: '1px solid var(--line)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--ink-soft)' }}>Currency</span>
+                <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--ink-soft)' }}>Currency</span>
                 <select
                   className="currency-picker-mobile filter-select"
-                  style={{ width: '130px', minHeight: '34px' }}
+                  style={{ width: '130px', minHeight: '36px' }}
                   aria-label="Currency Selector Mobile"
                   value={currency}
                   onChange={(e) => setCurrency(e.target.value)}
@@ -186,38 +219,40 @@ export default function Header() {
                 </select>
               </div>
               <Link
-                className="btn btn-outline btn-sm"
-                to={user ? "/booking-history" : "#"}
-                onClick={(e) => {
-                  if (!user) {
-                    e.preventDefault();
-                    setMobileMenuOpen(false);
-                    openModal('authPrompt');
-                  }
-                }}
-                style={{ width: '100%', marginTop: '4px', textAlign: 'center', justifyContent: 'center' }}
+                className="btn btn-outline btn-sm mobile-drawer-action-btn"
+                to="/wishlist"
+                onClick={() => setMobileMenuOpen(false)}
               >
-                🏍️ My Journeys
+                ♡ Saved Garage ({wishes.length})
               </Link>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm mobile-drawer-action-btn"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  openModal('quick-book');
+                }}
+              >
+                ⚡ Quick Book
+              </button>
               {user ? (
                 <>
-                  <Link className="btn btn-dark btn-sm" to="/profile" style={{ width: '100%', marginTop: '8px', textAlign: 'center', justifyContent: 'center' }}>
-                    My Rider Profile
+                  <Link className="btn btn-sm mobile-drawer-primary-btn" to="/profile" onClick={() => setMobileMenuOpen(false)}>
+                    👤 My Rider Profile
                   </Link>
                   <button
                     type="button"
-                    className="btn btn-outline btn-sm"
+                    className="btn btn-outline btn-sm mobile-drawer-signout-btn"
                     onClick={() => {
                       setMobileMenuOpen(false);
                       openModal('logoutConfirm');
                     }}
-                    style={{ width: '100%', marginTop: '6px', textAlign: 'center', justifyContent: 'center', color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.3)' }}
                   >
                     🚪 Sign Out
                   </button>
                 </>
               ) : (
-                <Link className="btn btn-dark btn-sm" to="/login" style={{ width: '100%', marginTop: '8px', textAlign: 'center', justifyContent: 'center' }}>
+                <Link className="btn btn-sm mobile-drawer-primary-btn" to="/login" onClick={() => setMobileMenuOpen(false)}>
                   Sign in to Member Circle
                 </Link>
               )}
@@ -578,18 +613,9 @@ export default function Header() {
           ) : (
             <Link className="btn btn-dark btn-sm desktop-only" to="/login">Sign in</Link>
           )}
-
-          <button
-            className="icon-btn menu-toggle"
-            type="button"
-            aria-label="Open menu"
-            aria-expanded={mobileMenuOpen}
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-          >
-            ☰
-          </button>
         </div>
       </div>
     </header>
+    </>
   );
 }

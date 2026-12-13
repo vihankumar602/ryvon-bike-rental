@@ -44152,3 +44152,694 @@ body.dark .doc-vp-banner.is-pending {
     height: 1px;
   }
 }
+
+
+/* ==========================================================================
+   RYVON MASTER RESPONSIVE ARCHITECTURE (STRICT DESKTOP PRESERVATION)
+   Fixes:
+     1. Desktop header stray .menu-toggle specificity bug (>= 1101px) & 1280px fit
+     2. Mobile / Tablet centered navbar hierarchy (LEFT: Hamburger | CENTER: Brand | RIGHT: Icons)
+     3. Drawer visibility, contrast, backdrop & scroll-lock safety (<= 1100px)
+     4. Page-specific overflow fixes (/bikes, /contact, /booking, /faq, /booking-history)
+   ========================================================================== */
+
+body:not(.dark) .site-footer .brand-text {
+  color: var(--ink) !important;
+}
+
+.contact-hero-content-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.mobile-drawer-overlay {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 100vw !important;
+  height: 100dvh !important;
+  display: block !important;
+  z-index: 1190 !important;
+  background: rgba(5, 8, 12, 0.58) !important;
+  backdrop-filter: blur(4px) !important;
+  -webkit-backdrop-filter: blur(4px) !important;
+  pointer-events: auto !important;
+}
+
+/* 1. Desktop (>= 1101px): 100% preserved layout; fix .icon-btn specificity leak on .menu-toggle */
+@media (min-width: 1101px) {
+  .site-header .container.nav > .menu-toggle,
+  .site-header .menu-toggle,
+  .site-header .header-actions .menu-toggle,
+  body[data-page="home"] .site-header .menu-toggle {
+    display: none !important;
+  }
+
+  .site-header .mobile-drawer-header,
+  .site-header .mobile-drawer-controls,
+  .mobile-drawer-overlay {
+    display: none !important;
+  }
+
+  .site-header .nav-links {
+    position: static !important;
+    transform: none !important;
+    visibility: visible !important;
+    pointer-events: auto !important;
+    width: auto !important;
+    height: auto !important;
+    max-height: none !important;
+    padding: 0 !important;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    flex-direction: row !important;
+  }
+}
+
+/* 2. Small Laptop / 1280px & 1366px Desktop: keep ALL desktop controls cleanly inside viewport */
+@media (min-width: 1101px) and (max-width: 1419px) {
+  .site-header .container.nav {
+    padding: 0 12px !important;
+    max-width: 100% !important;
+  }
+
+  .site-header .brand {
+    margin-right: 10px !important;
+    gap: 7px !important;
+  }
+
+  .site-header .brand-text {
+    font-size: 18px !important;
+  }
+
+  .site-header .nav-links {
+    gap: clamp(8px, 1vw, 15px) !important;
+    margin-right: 10px !important;
+  }
+
+  .site-header .nav-links a {
+    font-size: 12px !important;
+    padding: 6px 1px !important;
+  }
+
+  .site-header .header-actions {
+    gap: 5px !important;
+  }
+
+  .site-header .quick-book-header-btn,
+  .site-header .persona-header-btn {
+    padding: 5px 10px !important;
+    font-size: 11px !important;
+    white-space: nowrap !important;
+  }
+
+  .site-header .currency-select-btn {
+    padding: 4px 8px !important;
+    font-size: 10.5px !important;
+  }
+
+  .site-header .header-actions .icon-btn {
+    width: 32px !important;
+    height: 32px !important;
+    flex: 0 0 32px !important;
+    font-size: 13px !important;
+  }
+
+  .site-header .header-actions .btn-dark.btn-sm {
+    padding: 0 11px !important;
+    min-height: 32px !important;
+    font-size: 11.5px !important;
+    white-space: nowrap !important;
+  }
+}
+
+/* Home Hero Carousel Arrow Clearance (Zero text overlap across 769px..4K) */
+@media (min-width: 769px) and (max-width: 1399px) {
+  body[data-page="home"] .hero .container {
+    padding-inline: 64px !important;
+  }
+
+  body[data-page="home"] .hero-carousel-prev {
+    left: 10px !important;
+  }
+
+  body[data-page="home"] .hero-carousel-next {
+    right: 10px !important;
+  }
+}
+
+@media (min-width: 1400px) {
+  body[data-page="home"] .hero-carousel-prev {
+    left: -62px !important;
+  }
+
+  body[data-page="home"] .hero-carousel-next {
+    right: -62px !important;
+  }
+}
+
+/* 3. Tablet & Mobile Header (<= 1100px): LEFT Hamburger | CENTER Brand | RIGHT Actions */
+@media (max-width: 1100px) {
+  .site-header,
+  body[data-page="home"] .site-header {
+    height: 58px !important;
+    min-height: 58px !important;
+    padding: 0 !important;
+    z-index: 1200 !important;
+  }
+
+  .site-header .container.nav,
+  body[data-page="home"] .site-header .container.nav {
+    display: grid !important;
+    grid-template-columns: minmax(40px, 1fr) auto minmax(40px, 1fr) !important;
+    align-items: center !important;
+    justify-content: stretch !important;
+    height: 58px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 12px !important;
+    position: relative !important;
+    box-sizing: border-box !important;
+  }
+
+  .site-header .menu-toggle,
+  body[data-page="home"] .site-header .menu-toggle,
+  body[data-page="home"] .menu-toggle {
+    grid-column: 1 !important;
+    justify-self: start !important;
+    position: static !important;
+    left: auto !important;
+    top: auto !important;
+    transform: none !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 38px !important;
+    height: 38px !important;
+    flex: 0 0 38px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border-radius: 10px !important;
+    font-size: 20px !important;
+    line-height: 1 !important;
+  }
+
+  .site-header .brand,
+  body[data-page="home"] .site-header .brand,
+  body[data-page="home"] .brand {
+    grid-column: 2 !important;
+    justify-self: center !important;
+    margin: 0 !important;
+    gap: 7px !important;
+    flex-shrink: 0 !important;
+  }
+
+  .site-header .brand-logo,
+  body[data-page="home"] .site-header .brand-logo,
+  body[data-page="home"] .brand-logo {
+    width: 38px !important;
+    height: 26px !important;
+    object-fit: cover !important;
+  }
+
+  .site-header .brand-text,
+  body[data-page="home"] .site-header .brand-text,
+  body[data-page="home"] .brand-text {
+    font-size: 18px !important;
+    line-height: 1 !important;
+    white-space: nowrap !important;
+  }
+
+  .site-header .header-actions,
+  body[data-page="home"] .site-header .header-actions {
+    grid-column: 3 !important;
+    justify-self: end !important;
+    margin-left: 0 !important;
+    gap: 6px !important;
+    flex-wrap: nowrap !important;
+  }
+
+  .site-header .desktop-only,
+  .site-header .currency-selector,
+  body[data-page="home"] .site-header .desktop-only,
+  body[data-page="home"] .currency-selector {
+    display: none !important;
+  }
+
+  .site-header .header-actions .icon-btn,
+  body[data-page="home"] .site-header .header-actions .icon-btn {
+    width: 34px !important;
+    height: 34px !important;
+    flex: 0 0 34px !important;
+    font-size: 14px !important;
+  }
+
+  .site-header .cmdk-open-btn,
+  body[data-page="home"] .cmdk-open-btn {
+    display: inline-flex !important;
+  }
+
+  /* Navigation Drawer (Hidden completely when closed -> zero peek/overflow) */
+  .site-header .nav-links,
+  body[data-page="home"] .site-header .nav-links {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: auto !important;
+    bottom: 0 !important;
+    width: min(86vw, 340px) !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    margin: 0 !important;
+    padding: 18px 18px calc(28px + env(safe-area-inset-bottom, 0px)) !important;
+    transform: translateX(-105%) !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+    transition: transform 0.28s cubic-bezier(0.22, 0.9, 0.3, 1), visibility 0.28s !important;
+    z-index: 1250 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    justify-content: flex-start !important;
+    gap: 4px !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+    border-right: 1px solid var(--line) !important;
+    box-shadow: 20px 0 50px rgba(0, 0, 0, 0.45) !important;
+  }
+
+  .site-header .nav-links.open,
+  body[data-page="home"] .site-header .nav-links.open {
+    transform: translateX(0) !important;
+    visibility: visible !important;
+    pointer-events: auto !important;
+  }
+
+  .site-header .nav-links li {
+    width: 100% !important;
+    list-style: none !important;
+  }
+
+  .site-header .nav-links > li > a {
+    display: block !important;
+    padding: 12px 8px !important;
+    font-size: 15px !important;
+    font-weight: 700 !important;
+    border-bottom: 1px solid var(--line) !important;
+    white-space: normal !important;
+  }
+
+  .site-header .mobile-drawer-header,
+  .site-header .mobile-drawer-controls {
+    display: block !important;
+  }
+
+  body:not(.dark) .site-header .nav-links {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  body:not(.dark) .site-header .nav-links > li > a {
+    color: #0f172a !important;
+  }
+
+  body.dark .site-header .nav-links {
+    background: #0f172a !important;
+    color: #f8fafc !important;
+  }
+
+  body.dark .site-header .nav-links > li > a {
+    color: #f8fafc !important;
+    border-bottom-color: rgba(255, 255, 255, 0.08) !important;
+  }
+
+  .site-header .nav-links .mobile-drawer-action-btn,
+  .site-header .nav-links .mobile-drawer-primary-btn,
+  .site-header .nav-links .mobile-drawer-signout-btn {
+    width: 100% !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    text-align: center !important;
+    min-height: 40px !important;
+    border-radius: 10px !important;
+    font-size: 13.5px !important;
+    font-weight: 800 !important;
+  }
+
+  .site-header .nav-links .mobile-drawer-primary-btn {
+    background: linear-gradient(135deg, #ffc800, #ffb800) !important;
+    color: #070a0f !important;
+    border: none !important;
+  }
+
+  .site-header .nav-links .mobile-drawer-signout-btn {
+    color: #ef4444 !important;
+    border: 1px solid rgba(239, 68, 68, 0.35) !important;
+    background: rgba(239, 68, 68, 0.08) !important;
+  }
+}
+
+@media (max-width: 768px) {
+  /* Light mode mobile hero stats uses white tiles -> force dark high-contrast text */
+  body:not(.dark)[data-page="home"] .hero-stats strong {
+    color: #0f172a !important;
+  }
+
+  body:not(.dark)[data-page="home"] .hero-stats span {
+    color: #475569 !important;
+  }
+
+  body.dark[data-page="home"] .hero-stats strong {
+    color: #ffffff !important;
+  }
+
+  body.dark[data-page="home"] .hero-stats span {
+    color: #cbd5e1 !important;
+  }
+}
+
+/* Keep Phones (<= 640px) crisp and uncrowded around centered RYVON logo */
+@media (max-width: 640px) {
+  .site-header .header-wishlist-btn,
+  .site-header .header-notif-container {
+    display: none !important;
+  }
+}
+
+@media (max-width: 374px) {
+  .site-header .container.nav,
+  body[data-page="home"] .site-header .container.nav {
+    padding: 0 8px !important;
+  }
+
+  .site-header .menu-toggle,
+  body[data-page="home"] .site-header .menu-toggle {
+    width: 34px !important;
+    height: 34px !important;
+    flex: 0 0 34px !important;
+    font-size: 18px !important;
+  }
+
+  .site-header .brand,
+  body[data-page="home"] .site-header .brand {
+    gap: 5px !important;
+  }
+
+  .site-header .brand-logo,
+  body[data-page="home"] .site-header .brand-logo {
+    width: 32px !important;
+    height: 22px !important;
+  }
+
+  .site-header .brand-text,
+  body[data-page="home"] .site-header .brand-text {
+    font-size: 16px !important;
+  }
+
+  .site-header .header-actions,
+  body[data-page="home"] .site-header .header-actions {
+    gap: 4px !important;
+  }
+
+  .site-header .header-actions .icon-btn,
+  body[data-page="home"] .site-header .header-actions .icon-btn {
+    width: 30px !important;
+    height: 30px !important;
+    flex: 0 0 30px !important;
+    font-size: 13px !important;
+  }
+}
+
+/* 4. Page-Specific Responsive Overflow & Form Fixes */
+@media (max-width: 960px) {
+  .fleet-2col-layout {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .fleet-mobile-filter-btn {
+    display: inline-flex !important;
+  }
+
+  .fleet-motorcycle-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
+@media (max-width: 600px) {
+  .fleet-motorcycle-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .fleet-booking-tabs {
+    height: auto !important;
+    flex-wrap: wrap !important;
+    width: 100% !important;
+    justify-content: center !important;
+    border-radius: 16px !important;
+    padding: 4px !important;
+    gap: 4px !important;
+  }
+
+  .fleet-tab-btn {
+    flex: 1 1 auto !important;
+    padding: 0 10px !important;
+    font-size: 11.5px !important;
+    justify-content: center !important;
+  }
+
+  .fleet-booking-search-box {
+    min-width: 0 !important;
+    width: 100% !important;
+  }
+}
+
+@media (max-width: 900px) {
+  .smart-stepper {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    padding: 8px 10px !important;
+    margin-bottom: 14px !important;
+    gap: 4px !important;
+    border-radius: 9999px !important;
+    overflow: hidden !important;
+    box-sizing: border-box !important;
+  }
+
+  .stepper-item {
+    min-width: 0 !important;
+    gap: 6px !important;
+    flex-shrink: 1 !important;
+  }
+
+  .stepper-item .step-num {
+    width: 24px !important;
+    height: 24px !important;
+    font-size: 10.5px !important;
+    flex-shrink: 0 !important;
+  }
+
+  .stepper-labels {
+    min-width: 0 !important;
+    overflow: hidden !important;
+  }
+
+  .step-title {
+    font-size: 11px !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+
+  .step-sub {
+    display: none !important;
+  }
+
+  .stepper-connector {
+    flex: 0 0 12px !important;
+    min-width: 8px !important;
+    margin: 0 3px !important;
+  }
+}
+
+@media (max-width: 480px) {
+  .smart-stepper {
+    padding: 8px 6px !important;
+    gap: 2px !important;
+    border-radius: 16px !important;
+  }
+
+  .stepper-item {
+    flex: 1 1 0 !important;
+    gap: 4px !important;
+    justify-content: center !important;
+  }
+
+  .step-title {
+    font-size: clamp(9.5px, 2.7vw, 11px) !important;
+  }
+
+  .stepper-connector {
+    flex: 0 0 6px !important;
+    min-width: 6px !important;
+    margin: 0 2px !important;
+  }
+}
+
+@media (max-width: 860px) {
+  .contact-3col-master-layout,
+  .contact-2col-layout {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .contact-card-col,
+  .contact-form-card-master,
+  .contact-channels-column,
+  .contact-channel-card,
+  .contact-live-status-card,
+  .contact-assurance-card-master {
+    min-width: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+}
+
+@media (max-width: 480px) {
+  .contact-grid-container {
+    padding: 0 12px !important;
+  }
+
+  .contact-form-card-master,
+  .contact-assurance-card-master {
+    padding: 18px 14px !important;
+  }
+
+  .contact-channel-card {
+    padding: 12px !important;
+    gap: 10px !important;
+  }
+
+  .contact-channel-value {
+    font-size: 13px !important;
+  }
+
+  .contact-live-status-card {
+    flex-wrap: wrap !important;
+    gap: 10px !important;
+  }
+
+  .contact-stats-panel-trio {
+    padding: 10px 6px !important;
+  }
+}
+
+@media (max-width: 768px) {
+  .faq-nav-list {
+    flex-wrap: wrap !important;
+    overflow-x: visible !important;
+    gap: 6px !important;
+  }
+
+  .faq-nav-item {
+    height: 32px !important;
+    padding: 0 10px !important;
+    font-size: 11.5px !important;
+  }
+
+  .dashboard-nav {
+    max-width: 100% !important;
+    border-radius: 16px !important;
+  }
+
+  .dashboard-nav-container {
+    flex-wrap: wrap !important;
+    overflow-x: visible !important;
+    gap: 6px !important;
+  }
+
+  .dashboard-nav-item {
+    padding: 7px 12px !important;
+    font-size: 11px !important;
+    min-height: 34px !important;
+  }
+
+  .journey-filter-pills-wrap {
+    flex-wrap: wrap !important;
+    overflow-x: visible !important;
+    gap: 6px !important;
+  }
+
+  .journey-filter-pill-btn {
+    padding: 7px 12px !important;
+    font-size: 12px !important;
+    min-height: 36px !important;
+  }
+
+  /* Prevent iOS Safari auto-zoom on form inputs */
+  input[type="text"],
+  input[type="search"],
+  input[type="number"],
+  input[type="email"],
+  input[type="password"],
+  input[type="tel"],
+  input[type="date"],
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  .footer-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 20px !important;
+  }
+
+  .footer-brand {
+    grid-column: 1 / -1 !important;
+  }
+}
+
+@media (max-width: 480px) {
+  .footer-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 18px !important;
+  }
+
+  .footer-bottom {
+    flex-direction: column !important;
+    align-items: center !important;
+    text-align: center !important;
+    gap: 6px !important;
+  }
+}
+
+@media (min-width: 769px) and (max-width: 960px) {
+  body[data-page="home"] .search-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+    padding: 10px !important;
+  }
+
+  body[data-page="home"] .search-form .field {
+    border-right: none !important;
+    border-bottom: 1px solid var(--line);
+  }
+
+  body[data-page="home"] .search-form .btn-primary {
+    grid-column: 1 / -1 !important;
+    width: 100% !important;
+    min-height: 46px !important;
+    white-space: nowrap !important;
+  }
+}

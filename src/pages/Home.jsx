@@ -123,7 +123,7 @@ export default function Home() {
           >
             {SLIDES.map((slide, idx) => (
               <div key={idx} className="hero-slide">
-                <img src={slide.img} alt={slide.alt} fetchPriority={idx === 0 ? 'high' : 'low'} />
+                <img src={slide.img} alt={slide.alt} fetchpriority={idx === 0 ? 'high' : 'low'} />
               </div>
             ))}
           </div>
