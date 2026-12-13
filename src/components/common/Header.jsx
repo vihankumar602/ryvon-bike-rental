@@ -120,13 +120,34 @@ export default function Header() {
 
   useEffect(() => {
     if (!mobileMenuOpen) {
-      document.body.style.overflow = '';
       return undefined;
     }
-    const prevOverflow = document.body.style.overflow;
+    const scrollY = window.scrollY || window.pageYOffset || 0;
+    const prevBodyPosition = document.body.style.position;
+    const prevBodyTop = document.body.style.top;
+    const prevBodyLeft = document.body.style.left;
+    const prevBodyRight = document.body.style.right;
+    const prevBodyWidth = document.body.style.width;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.position = 'fixed';
+    document.body.style.top = `-${scrollY}px`;
+    document.body.style.left = '0';
+    document.body.style.right = '0';
+    document.body.style.width = '100%';
     document.body.style.overflow = 'hidden';
+
     return () => {
-      document.body.style.overflow = prevOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.position = prevBodyPosition;
+      document.body.style.top = prevBodyTop;
+      document.body.style.left = prevBodyLeft;
+      document.body.style.right = prevBodyRight;
+      document.body.style.width = prevBodyWidth;
+      document.body.style.overflow = prevBodyOverflow;
+      window.scrollTo({ top: scrollY, behavior: 'instant' });
     };
   }, [mobileMenuOpen]);
 
@@ -142,7 +163,7 @@ export default function Header() {
           onClick={() => setMobileMenuOpen(false)}
         />
       )}
-      <header id="site-header" className="site-header">
+      <header id="site-header" className={`site-header${mobileMenuOpen ? ' drawer-open' : ''}`}>
         <div className="container nav">
         <button
           className="icon-btn menu-toggle"
@@ -157,7 +178,11 @@ export default function Header() {
 
         <Link className="brand" to="/">
           <img className="brand-logo" src="/assets/images/ryvon-logo.png" alt="RYVON logo" />
-          <span className="brand-text">RYVON</span>
+          <span className="brand-divider" aria-hidden="true" />
+          <span className="brand-wordmark">
+            <span className="brand-text">RYVON</span>
+            <span className="brand-sub">BIKE RENTAL</span>
+          </span>
         </Link>
 
         <ul className={`nav-links ${mobileMenuOpen ? 'open' : ''}`} id="mobile-navigation">
@@ -611,7 +636,17 @@ export default function Header() {
               </div>
             </div>
           ) : (
-            <Link className="btn btn-dark btn-sm desktop-only" to="/login">Sign in</Link>
+            <>
+              <Link
+                className="mobile-profile-btn"
+                to="/login"
+                aria-label="Sign in or Rider Profile"
+                title="Sign in"
+              >
+                <span className="user-avatar-initial" aria-hidden="true">R</span>
+              </Link>
+              <Link className="btn btn-dark btn-sm desktop-only" to="/login">Sign in</Link>
+            </>
           )}
         </div>
       </div>
