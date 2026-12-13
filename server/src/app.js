@@ -36,7 +36,7 @@ const vercelOrigins = [
   process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : null,
 ].filter(Boolean);
 const allowedCors = config.corsOrigins.length
-  ? config.corsOrigins
+  ? (process.env.VERCEL ? [...new Set([...config.corsOrigins, ...vercelOrigins])] : config.corsOrigins)
   : (origin, callback) => {
       if (!origin || origin === 'null' || (!config.isProd && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))) {
         return callback(null, true);

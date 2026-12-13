@@ -42,37 +42,45 @@ async function main() {
   const bikes = require('./data/bikes.json');
   const extras = require('./data/extras.json');
 
-  await prisma.$transaction([
-    ...bikes.map((b) => prisma.bike.upsert({ where: { id: b.id }, create: b, update: b })),
-    ...extras.map((e) => prisma.rentalExtra.upsert({ where: { id: e.id }, create: e, update: e })),
-  ]);
+  await prisma.$transaction(
+    async (tx) => {
+      await Promise.all([
+        ...bikes.map((b) => tx.bike.upsert({ where: { id: b.id }, create: b, update: b })),
+        ...extras.map((e) => tx.rentalExtra.upsert({ where: { id: e.id }, create: e, update: e })),
+      ]);
+    },
+    { maxWait: 15000, timeout: 60000 }
+  );
 
   // Seed 1 physical inspected unit per bike model across primary hubs (aligned 1:1 with bookings_no_overlap)
-  const assetOps = [];
-  bikes.forEach((b, idx) => {
-    const hubA = PRIMARY_HUBS[idx % PRIMARY_HUBS.length];
-    const code = String(idx + 1).padStart(2, '0');
-    const regA = `KA-01-RY-${code}01`;
+  await prisma.$transaction(
+    async (tx) => {
+      await Promise.all(
+        bikes.map((b, idx) => {
+          const hubA = PRIMARY_HUBS[idx % PRIMARY_HUBS.length];
+          const code = String(idx + 1).padStart(2, '0');
+          const regA = `KA-01-RY-${code}01`;
 
-    assetOps.push(
-      prisma.physicalBikeAsset.upsert({
-        where: { registrationNumber: regA },
-        create: {
-          bikeModelId: b.id,
-          registrationNumber: regA,
-          hubName: hubA,
-          status: b.available ? 'ACTIVE' : 'INACTIVE',
-          conditionGrade: 'A',
-          odometerKm: 1200 + idx * 140,
-          insuranceExpiresAt: new Date('2027-06-30T00:00:00Z'),
-          pucExpiresAt: new Date('2027-03-31T00:00:00Z'),
-          nextServiceDueKm: 6000 + idx * 140,
-        },
-        update: {},
-      })
-    );
-  });
-  await prisma.$transaction(assetOps);
+          return tx.physicalBikeAsset.upsert({
+            where: { registrationNumber: regA },
+            create: {
+              bikeModelId: b.id,
+              registrationNumber: regA,
+              hubName: hubA,
+              status: b.available ? 'ACTIVE' : 'INACTIVE',
+              conditionGrade: 'A',
+              odometerKm: 1200 + idx * 140,
+              insuranceExpiresAt: new Date('2027-06-30T00:00:00Z'),
+              pucExpiresAt: new Date('2027-03-31T00:00:00Z'),
+              nextServiceDueKm: 6000 + idx * 140,
+            },
+            update: {},
+          });
+        })
+      );
+    },
+    { maxWait: 15000, timeout: 60000 }
+  );
 
   const termsHash = crypto.createHash('sha256').update(TERMS_V2026_1.termsText).digest('hex');
   await prisma.rentalAgreementVersion.upsert({
@@ -81,7 +89,7 @@ async function main() {
     update: { ...TERMS_V2026_1, termsHash, active: true },
   });
 
-  console.log(`Seeded ${bikes.length} bikes, ${extras.length} extras, ${bikes.length * 2} physical assets, and agreement ${TERMS_V2026_1.version}.`);
+  console.log(`Seeded ${bikes.length} bikes, ${extras.length} extras, ${bikes.length} physical assets, and agreement ${TERMS_V2026_1.version}.`);
 }
 
 main()
