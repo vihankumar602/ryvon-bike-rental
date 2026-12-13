@@ -44538,17 +44538,29 @@ body:not(.dark) .site-footer .brand-text {
 
 @media (max-width: 767.98px) {
   /* Mobile Navbar Reference Design (320px - 767px):
-     LEFT: Logo + Divider + RYVON / BIKE RENTAL | RIGHT: Search, Wishlist, Profile, Theme, Hamburger */
+     Light Mode -> normal white/ivory navbar; Dark Mode (.dark) -> black charcoal navbar */
   .site-header,
   body[data-page="home"] .site-header {
     height: auto !important;
     min-height: 0 !important;
     padding: 6px 10px !important;
-    background: #05080c !important;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
     z-index: 1200 !important;
+  }
+
+  body:not(.dark) .site-header,
+  body:not(.dark)[data-page="home"] .site-header,
+  body:not(.dark)[data-page="profile"] .site-header {
+    background: var(--paper, #faf9f5) !important;
+    border-bottom: 1px solid rgba(15, 23, 42, 0.08) !important;
+  }
+
+  body.dark .site-header,
+  body.dark[data-page="home"] .site-header,
+  body.dark[data-page="profile"] .site-header {
+    background: #05080c !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
   }
 
   .site-header .container.nav,
@@ -44562,12 +44574,23 @@ body:not(.dark) .site-footer .brand-text {
     max-width: 100% !important;
     margin: 0 !important;
     padding: 0 12px 0 14px !important;
-    background: #0c1017 !important;
-    border: 1px solid rgba(255, 184, 0, 0.34) !important;
     border-radius: 9999px !important;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32) !important;
     overflow: visible !important;
     box-sizing: border-box !important;
+  }
+
+  body:not(.dark) .site-header .container.nav,
+  body:not(.dark)[data-page="home"] .site-header .container.nav {
+    background: #ffffff !important;
+    border: 1px solid rgba(15, 23, 42, 0.12) !important;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.07) !important;
+  }
+
+  body.dark .site-header .container.nav,
+  body.dark[data-page="home"] .site-header .container.nav {
+    background: #0c1017 !important;
+    border: 1px solid rgba(255, 184, 0, 0.34) !important;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32) !important;
   }
 
   .site-header .brand,
@@ -44601,8 +44624,17 @@ body:not(.dark) .site-footer .brand-text {
     display: block !important;
     width: 1px !important;
     height: 22px !important;
-    background: rgba(255, 255, 255, 0.22) !important;
     flex: 0 0 1px !important;
+  }
+
+  body:not(.dark) .site-header .brand-divider,
+  body:not(.dark)[data-page="home"] .site-header .brand-divider {
+    background: rgba(15, 23, 42, 0.16) !important;
+  }
+
+  body.dark .site-header .brand-divider,
+  body.dark[data-page="home"] .site-header .brand-divider {
+    background: rgba(255, 255, 255, 0.22) !important;
   }
 
   .site-header .brand-wordmark,
@@ -44622,8 +44654,21 @@ body:not(.dark) .site-footer .brand-text {
     font-weight: 800 !important;
     letter-spacing: 0.04em !important;
     line-height: 1.05 !important;
-    color: #ffffff !important;
     white-space: nowrap !important;
+  }
+
+  body:not(.dark) .site-header .brand-text,
+  body:not(.dark)[data-page="home"] .site-header .brand-text,
+  body:not(.dark)[data-page="home"] .brand-text,
+  body:not(.dark)[data-page="profile"] .site-header .brand-text {
+    color: var(--ink, #0a2223) !important;
+  }
+
+  body.dark .site-header .brand-text,
+  body.dark[data-page="home"] .site-header .brand-text,
+  body.dark[data-page="home"] .brand-text,
+  body.dark[data-page="profile"] .site-header .brand-text {
+    color: #ffffff !important;
   }
 
   .site-header .brand-sub,
@@ -44635,8 +44680,17 @@ body:not(.dark) .site-footer .brand-text {
     text-transform: uppercase !important;
     line-height: 1.1 !important;
     margin-top: 2px !important;
-    color: rgba(255, 255, 255, 0.68) !important;
     white-space: nowrap !important;
+  }
+
+  body:not(.dark) .site-header .brand-sub,
+  body:not(.dark)[data-page="home"] .site-header .brand-sub {
+    color: #475569 !important;
+  }
+
+  body.dark .site-header .brand-sub,
+  body.dark[data-page="home"] .site-header .brand-sub {
+    color: rgba(255, 255, 255, 0.68) !important;
   }
 
   .site-header .header-actions,
@@ -44696,11 +44750,28 @@ body:not(.dark) .site-footer .brand-text {
     flex: 0 0 34px !important;
     padding: 0 !important;
     border-radius: 50% !important;
+    font-size: 14.5px !important;
+    box-shadow: none !important;
+  }
+
+  body:not(.dark) .site-header .header-actions .icon-btn,
+  body:not(.dark)[data-page="home"] .site-header .header-actions .icon-btn,
+  body:not(.dark)[data-page="home"] .site-header .header-wishlist-btn,
+  body:not(.dark)[data-page="profile"] .site-header .header-actions .icon-btn,
+  body:not(.dark)[data-page="profile"] .site-header .header-wishlist-btn {
+    background: rgba(15, 23, 42, 0.04) !important;
+    border: 1px solid rgba(15, 23, 42, 0.14) !important;
+    color: #0f172a !important;
+  }
+
+  body.dark .site-header .header-actions .icon-btn,
+  body.dark[data-page="home"] .site-header .header-actions .icon-btn,
+  body.dark[data-page="home"] .site-header .header-wishlist-btn,
+  body.dark[data-page="profile"] .site-header .header-actions .icon-btn,
+  body.dark[data-page="profile"] .site-header .header-wishlist-btn {
     background: rgba(255, 255, 255, 0.05) !important;
     border: 1px solid rgba(255, 255, 255, 0.18) !important;
     color: #ffffff !important;
-    font-size: 14.5px !important;
-    box-shadow: none !important;
   }
 
   .site-header .theme-toggle,
@@ -44710,6 +44781,20 @@ body:not(.dark) .site-footer .brand-text {
     box-sizing: border-box !important;
     margin: 0 !important;
     padding: 0 !important;
+  }
+
+  body:not(.dark) .site-header .theme-toggle,
+  body:not(.dark)[data-page="home"] .site-header .theme-toggle,
+  body:not(.dark)[data-page="profile"] .site-header .theme-toggle {
+    background: rgba(245, 158, 11, 0.08) !important;
+    border: 1px solid rgba(217, 119, 6, 0.35) !important;
+    color: #b45309 !important;
+  }
+
+  body.dark .site-header .theme-toggle,
+  body.dark[data-page="home"] .site-header .theme-toggle,
+  body.dark[data-page="profile"] .site-header .theme-toggle {
+    background: rgba(255, 255, 255, 0.05) !important;
     border: 1px solid rgba(255, 184, 0, 0.42) !important;
     color: #ffb800 !important;
   }
@@ -44773,13 +44858,32 @@ body:not(.dark) .site-footer .brand-text {
     margin: 0 !important;
     padding: 0 !important;
     border-radius: 9px !important;
-    background: rgba(255, 255, 255, 0.05) !important;
-    border: 1px solid rgba(255, 255, 255, 0.2) !important;
-    color: #ffffff !important;
     font-size: 18px !important;
     display: inline-flex !important;
     align-items: center !important;
     justify-content: center !important;
+  }
+
+  body:not(.dark) .site-header .menu-toggle,
+  body:not(.dark) .site-header .container.nav > .menu-toggle,
+  body:not(.dark)[data-page="home"] .site-header .container.nav > .menu-toggle,
+  body:not(.dark)[data-page="home"] .site-header .menu-toggle,
+  body:not(.dark)[data-page="home"] .menu-toggle,
+  body:not(.dark)[data-page="profile"] .site-header .menu-toggle {
+    background: rgba(15, 23, 42, 0.04) !important;
+    border: 1px solid rgba(15, 23, 42, 0.16) !important;
+    color: #0f172a !important;
+  }
+
+  body.dark .site-header .menu-toggle,
+  body.dark .site-header .container.nav > .menu-toggle,
+  body.dark[data-page="home"] .site-header .container.nav > .menu-toggle,
+  body.dark[data-page="home"] .site-header .menu-toggle,
+  body.dark[data-page="home"] .menu-toggle,
+  body.dark[data-page="profile"] .site-header .menu-toggle {
+    background: rgba(255, 255, 255, 0.05) !important;
+    border: 1px solid rgba(255, 255, 255, 0.2) !important;
+    color: #ffffff !important;
   }
 
   .site-header .mobile-drawer-header .brand,
@@ -45213,37 +45317,6 @@ body:not(.dark) .site-footer .brand-text {
    100% isolated to /profile mobile; desktop & tablet remain completely unchanged.
    ========================================================================== */
 @media (max-width: 767.98px) {
-  /* Keep mobile header crisp dark charcoal + white branding in Light & Dark modes on /profile */
-  body[data-page="profile"]:not(.dark) .site-header .brand-text,
-  body[data-page="profile"].dark .site-header .brand-text {
-    color: #ffffff !important;
-  }
-
-  body[data-page="profile"]:not(.dark) .site-header .header-actions .icon-btn,
-  body[data-page="profile"].dark .site-header .header-actions .icon-btn,
-  body[data-page="profile"]:not(.dark) .site-header .cmdk-open-btn,
-  body[data-page="profile"].dark .site-header .cmdk-open-btn,
-  body[data-page="profile"]:not(.dark) .site-header .header-wishlist-btn,
-  body[data-page="profile"].dark .site-header .header-wishlist-btn {
-    background: rgba(255, 255, 255, 0.05) !important;
-    border: 1px solid rgba(255, 255, 255, 0.18) !important;
-    color: #ffffff !important;
-  }
-
-  body[data-page="profile"]:not(.dark) .site-header .theme-toggle,
-  body[data-page="profile"].dark .site-header .theme-toggle {
-    background: rgba(255, 255, 255, 0.05) !important;
-    border: 1px solid rgba(255, 184, 0, 0.42) !important;
-    color: #ffb800 !important;
-  }
-
-  body[data-page="profile"]:not(.dark) .site-header .menu-toggle,
-  body[data-page="profile"].dark .site-header .menu-toggle {
-    background: rgba(255, 255, 255, 0.05) !important;
-    border: 1px solid rgba(255, 255, 255, 0.2) !important;
-    color: #ffffff !important;
-  }
-
   /* Unified horizontal gutters across Dashboard Tabs, Hero Banner, Sidebar, and Cards */
   body[data-page="profile"] .dashboard-nav {
     position: static !important;
