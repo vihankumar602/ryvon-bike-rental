@@ -31,7 +31,16 @@ async function withDbRetry(fn) {
   try {
     return await fn();
   } catch (err) {
-    if (err.code === 'P1017' || (err.message && err.message.includes('closed the connection'))) {
+    const code = String(err?.code || '');
+    const msg = String(err?.message || '');
+    if (
+      code === 'P1017' ||
+      code === 'P1001' ||
+      code === 'P1002' ||
+      code === 'ECONNRESET' ||
+      /closed the connection|Connection terminated|Can't reach database server/i.test(msg)
+    ) {
+      await new Promise((r) => setTimeout(r, 400));
       return await fn();
     }
     throw err;
@@ -91,7 +100,12 @@ router.post('/register', authLimiter, validate({ body: schemas.register }), asyn
   });
 
   const { session, rawSessionToken, csrfSecret, maxAgeMs } = await createSession({ user, req });
-  setSessionCookies(res, { rawSessionToken, csrfSecret, maxAgeMs });
+  setSessionCookies(res, {
+    rawSessionToken,
+    csrfSecret,
+    maxAgeMs,
+    sessionOnly: req.body.rememberMe === false,
+  });
   const token = signToken(user.id, { sid: session.id, tv: user.tokenVersion });
 
   await recordAudit({
@@ -141,7 +155,12 @@ router.post('/login', authLimiter, validate({ body: schemas.login }), asyncHandl
   }
 
   const { session, rawSessionToken, csrfSecret, maxAgeMs } = await createSession({ user, req });
-  setSessionCookies(res, { rawSessionToken, csrfSecret, maxAgeMs });
+  setSessionCookies(res, {
+    rawSessionToken,
+    csrfSecret,
+    maxAgeMs,
+    sessionOnly: req.body.rememberMe === false,
+  });
   const token = signToken(user.id, { sid: session.id, tv: user.tokenVersion });
 
   await recordAudit({
@@ -173,7 +192,12 @@ router.post('/login/mfa', authLimiter, validate({ body: schemas.mfaChallengeLogi
   }
 
   const { session, rawSessionToken, csrfSecret, maxAgeMs } = await createSession({ user, req });
-  setSessionCookies(res, { rawSessionToken, csrfSecret, maxAgeMs });
+  setSessionCookies(res, {
+    rawSessionToken,
+    csrfSecret,
+    maxAgeMs,
+    sessionOnly: req.body.rememberMe === false,
+  });
   const token = signToken(user.id, { sid: session.id, tv: user.tokenVersion });
 
   await recordAudit({

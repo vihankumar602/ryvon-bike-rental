@@ -116,11 +116,17 @@ export function AuthProvider({ children }) {
     if (err.status === 429) {
       return 'Too many attempts. Please wait a few minutes and try again.';
     }
-    if (err.status === 503 || err.code === 'DATABASE_UNAVAILABLE') {
+    if (err.code === 'BACKEND_NOT_CONFIGURED' || err.code === 'BACKEND_INIT_FAILED') {
+      return err.message || 'Backend configuration is incomplete on this deployment.';
+    }
+    if (err.code === 'DATABASE_UNAVAILABLE' || err.code === 'DB_DOWN') {
       return 'Database service is temporarily unavailable. Please try again shortly.';
     }
-    if (err.isNetworkError) {
-      return err.message || 'Unable to connect to the server. Please verify the backend is running on port 3000.';
+    if (err.isNetworkError || err.code === 'BACKEND_OFFLINE') {
+      return err.message || 'Unable to connect to the server. Please verify the backend service is running.';
+    }
+    if (err.status === 503) {
+      return err.message || 'Service is temporarily unavailable. Please try again shortly.';
     }
     return err.message || fallbackMessage;
   };
@@ -131,7 +137,7 @@ export function AuthProvider({ children }) {
     }
     const cleanEmail = email.trim().toLowerCase();
     try {
-      const authData = await api.post('/auth/login', { email: cleanEmail, password });
+      const authData = await api.post('/auth/login', { email: cleanEmail, password, rememberMe: Boolean(rememberMe) });
       if (authData?.mfaRequired) {
         return {
           success: false,

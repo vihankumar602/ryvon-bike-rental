@@ -22,16 +22,16 @@ function parseCookies(header) {
   return out;
 }
 
-function setSessionCookies(res, { rawSessionToken, csrfSecret, maxAgeMs }) {
+function setSessionCookies(res, { rawSessionToken, csrfSecret, maxAgeMs, sessionOnly = false }) {
   const secureAttr = config.isProd ? '; Secure' : '';
-  const maxAgeSec = Math.floor(maxAgeMs / 1000);
+  const maxAgeAttr = sessionOnly ? '' : `; Max-Age=${Math.floor(maxAgeMs / 1000)}`;
   res.append(
     'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(rawSessionToken)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${secureAttr}`
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(rawSessionToken)}; Path=/; HttpOnly; SameSite=Lax${maxAgeAttr}${secureAttr}`
   );
   res.append(
     'Set-Cookie',
-    `${CSRF_COOKIE_NAME}=${encodeURIComponent(csrfSecret)}; Path=/; SameSite=Lax; Max-Age=${maxAgeSec}${secureAttr}`
+    `${CSRF_COOKIE_NAME}=${encodeURIComponent(csrfSecret)}; Path=/; SameSite=Lax${maxAgeAttr}${secureAttr}`
   );
 }
 

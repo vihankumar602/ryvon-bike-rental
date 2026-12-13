@@ -306,7 +306,7 @@ export default function Login() {
                 <>
                   <div className="field-wrap-glow">
                     <label htmlFor="auth-email">
-                      <span className="label-icon">✉</span> EMAIL ADDRESS OR USERNAME
+                      <span className="label-icon">✉</span> EMAIL ADDRESS
                     </label>
                     <div className="input-wrap-glow">
                       <span className="input-prefix-icon">
@@ -316,7 +316,7 @@ export default function Login() {
                         </svg>
                       </span>
                       <input
-                        type="text"
+                        type="email"
                         required
                         placeholder="you@example.com"
                         id="auth-email"

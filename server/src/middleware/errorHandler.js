@@ -8,6 +8,16 @@ const notFoundHandler = (req, res) => {
   res.status(404).type('text/plain').send('Not found');
 };
 
+function isDatabaseConnectionError(err) {
+  if (!err) return false;
+  const code = String(err.code || '');
+  if (['P1001', 'P1002', 'P1008', 'P1017', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND'].includes(code)) {
+    return true;
+  }
+  const msg = String(err.message || '');
+  return /Can't reach database server|Connection terminated|closed the connection|connect ETIMEDOUT|connect ECONNREFUSED/i.test(msg);
+}
+
 // eslint-disable-next-line no-unused-vars
 const errorHandler = (err, req, res, _next) => {
   const requestId = req.requestId || null;
@@ -19,6 +29,19 @@ const errorHandler = (err, req, res, _next) => {
   }
   if (err && err.type === 'entity.too.large') {
     return res.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body too large' } });
+  }
+  if (isDatabaseConnectionError(err)) {
+    logger.error('database_unavailable', {
+      requestId,
+      code: err.code || undefined,
+      message: err.message,
+    });
+    return res.status(503).json({
+      error: {
+        code: 'DATABASE_UNAVAILABLE',
+        message: 'Database service is temporarily unavailable. Please try again shortly.',
+      },
+    });
   }
   logger.error('unhandled_error', {
     requestId,

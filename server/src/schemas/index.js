@@ -21,12 +21,14 @@ const register = z.object({
   password,
   phone: phone.optional(),
   licenseNumber: licenseNumber.optional(),
+  rememberMe: z.boolean().optional(),
 });
 
 const login = z.object({
   email,
   password: z.string({ required_error: 'Password is required' }).min(1).max(200),
   totpCode: z.string().trim().regex(/^\d{6}$/).optional(),
+  rememberMe: z.boolean().optional(),
 });
 
 const changePassword = z.object({

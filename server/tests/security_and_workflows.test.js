@@ -198,13 +198,59 @@ function attachStubs() {
     if (where.email) return [...dbState.users.values()].find((u) => u.email === where.email) || null;
     return null;
   };
+  prisma.user.create = async ({ data }) => {
+    const existing = [...dbState.users.values()].find((u) => u.email === data.email);
+    if (existing) {
+      const err = new Error('Unique constraint failed');
+      err.code = 'P2002';
+      throw err;
+    }
+    const u = {
+      id: crypto.randomUUID(),
+      role: 'RIDER',
+      phone: null,
+      licenseNumber: null,
+      location: null,
+      gender: null,
+      emergencyName: null,
+      emergencyRelation: null,
+      emergencyPhone: null,
+      notifySms: false,
+      notifyEmail: true,
+      avatar: null,
+      emailVerified: false,
+      emailVerifiedAt: null,
+      phoneVerified: false,
+      phoneVerifiedAt: null,
+      mfaEnabled: false,
+      mfaSecretEncrypted: null,
+      tokenVersion: 0,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      ...data,
+    };
+    dbState.users.set(u.id, u);
+    return u;
+  };
   prisma.user.update = async ({ where, data }) => {
     const u = dbState.users.get(where.id);
     if (!u) return null;
-    Object.assign(u, data);
+    if (data.tokenVersion?.increment) {
+      u.tokenVersion += data.tokenVersion.increment;
+      const rest = { ...data };
+      delete rest.tokenVersion;
+      Object.assign(u, rest);
+    } else {
+      Object.assign(u, data);
+    }
     return u;
   };
 
+  prisma.userSession.create = async ({ data }) => {
+    const s = { id: crypto.randomUUID(), lastSeenAt: new Date(), revokedAt: null, createdAt: new Date(), ...data };
+    dbState.sessions.set(s.id, s);
+    return s;
+  };
   prisma.userSession.findUnique = async ({ where, include }) => {
     let found = null;
     if (where.id) found = dbState.sessions.get(where.id) || null;
@@ -219,6 +265,22 @@ function attachStubs() {
     const s = dbState.sessions.get(where.id);
     if (s) Object.assign(s, data);
     return s;
+  };
+  prisma.userSession.updateMany = async ({ where, data }) => {
+    let count = 0;
+    for (const s of dbState.sessions.values()) {
+      if (where.userId && s.userId !== where.userId) continue;
+      if (where.revokedAt === null && s.revokedAt !== null) continue;
+      Object.assign(s, data);
+      count++;
+    }
+    return { count };
+  };
+  prisma.authToken.updateMany = async () => ({ count: 0 });
+  prisma.authToken.create = async ({ data }) => {
+    const t = { id: crypto.randomUUID(), attempts: 0, consumedAt: null, createdAt: new Date(), ...data };
+    dbState.authTokens.set(t.id, t);
+    return t;
   };
   prisma.userSession.findMany = async ({ where }) => {
     return [...dbState.sessions.values()].filter((s) => s.userId === where.userId && !s.revokedAt && s.expiresAt > new Date());
@@ -833,6 +895,89 @@ test('profile settings persistence, phone-change resets phoneVerified, and staff
     .set('X-CSRF-Token', staffAuth.csrfSecret)
     .send({ action: 'APPROVE', reasonCode: 'VERIFIED_AND_APPROVED' });
   assert.equal(okApprove.status, 200);
+});
+
+test('cross-device authentication: register on Device A, verify bcrypt hash, independent login on Device B, and logout-all invalidation', async () => {
+  const email = 'crossdevice.rider@ryvon.test';
+  const password = 'StrongCrossDevicePassword2026!';
+
+  // Device A registers
+  const regRes = await request(app)
+    .post('/api/auth/register')
+    .send({ name: 'Cross Device Rider', email, password });
+  assert.equal(regRes.status, 201);
+  assert.equal(regRes.body.data.user.email, email);
+  assert.equal(regRes.body.data.user.passwordHash, undefined);
+  assert.ok(regRes.body.data.token);
+
+  const stored = [...dbState.users.values()].find((u) => u.email === email);
+  assert.ok(stored);
+  assert.match(stored.passwordHash, /^\$2[aby]\$/);
+  assert.notEqual(stored.passwordHash, password);
+
+  // Duplicate registration on any device rejected with 409
+  const dupRes = await request(app)
+    .post('/api/auth/register')
+    .send({ name: 'Duplicate', email: email.toUpperCase(), password });
+  assert.equal(dupRes.status, 409);
+
+  // Device B logs in independently without Device A cookies (and rememberMe: false sets session-only cookie)
+  const loginB = await request(app)
+    .post('/api/auth/login')
+    .send({ email: email.toUpperCase(), password, rememberMe: false });
+  assert.equal(loginB.status, 200);
+  assert.equal(loginB.body.data.user.id, stored.id);
+  const cookiesB = loginB.headers['set-cookie'] || [];
+  assert.ok(cookiesB.some((c) => c.startsWith('ryvon_sid=') && c.includes('HttpOnly') && !c.includes('Max-Age=')));
+  assert.ok(cookiesB.some((c) => c.startsWith('ryvon_csrf=') && !c.includes('Max-Age=')));
+
+  const cookieHeaderB = cookiesB.map((c) => c.split(';')[0]).join('; ');
+  const csrfB = loginB.body.data.csrfToken;
+
+  // Device B loads authoritative profile via session cookie
+  const meB = await request(app).get('/api/auth/me').set('Cookie', cookieHeaderB);
+  assert.equal(meB.status, 200);
+  assert.equal(meB.body.data.user.email, email);
+
+  // Wrong password rejected (401)
+  const badLogin = await request(app).post('/api/auth/login').send({ email, password: 'WrongPassword123!' });
+  assert.equal(badLogin.status, 401);
+
+  // Device B logs out all devices -> revokes sessions and bumps tokenVersion so Device A Bearer token is also invalidated
+  const logoutAllRes = await request(app)
+    .post('/api/auth/logout-all')
+    .set('Cookie', cookieHeaderB)
+    .set('X-CSRF-Token', csrfB)
+    .send({});
+  assert.equal(logoutAllRes.status, 200);
+
+  const meAfterLogoutA = await request(app)
+    .get('/api/auth/me')
+    .set('Authorization', `Bearer ${regRes.body.data.token}`);
+  assert.equal(meAfterLogoutA.status, 401);
+
+  const meAfterLogoutB = await request(app)
+    .get('/api/auth/me')
+    .set('Cookie', cookieHeaderB);
+  assert.equal(meAfterLogoutB.status, 401);
+});
+
+test('database resilience: Prisma P1001 outage during login returns 503 DATABASE_UNAVAILABLE separately from invalid credentials', async () => {
+  const originalFindUnique = prisma.user.findUnique;
+  prisma.user.findUnique = async () => {
+    const err = new Error("Can't reach database server at neon.tech:5432");
+    err.code = 'P1001';
+    throw err;
+  };
+  try {
+    const res = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'rider1@ryvon.test', password: 'SomePassword123!' });
+    assert.equal(res.status, 503);
+    assert.equal(res.body.error.code, 'DATABASE_UNAVAILABLE');
+  } finally {
+    prisma.user.findUnique = originalFindUnique;
+  }
 });
 
 test('readiness & clean vault artifacts check', async () => {
