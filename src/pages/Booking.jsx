@@ -20,7 +20,7 @@ export default function Booking() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { money } = useCurrency();
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, refreshMe } = useAuth();
   const { openModal } = useModal();
   const { toast } = useToast();
   const { addBooking } = useBookings();
@@ -65,6 +65,9 @@ export default function Booking() {
   const [endDate, setEndDate] = useState(endParam);
   const [timeslot, setTimeslot] = useState(slotParam);
   const [pickupHub, setPickupHub] = useState(cityParam);
+  const [availability, setAvailability] = useState({ loading: false, checked: false, available: true, reason: null });
+
+  const userId = user?.id || null;
 
   useEffect(() => {
     if (startParam) setStartDate(startParam);
@@ -74,14 +77,15 @@ export default function Booking() {
     if (stepParam === '2' || stepParam === 'extras') {
       setCurrentStep(2);
     } else if (stepParam === '3' || stepParam === 'payment') {
-      if (!user) {
+      if (!userId) {
         const pendingBooking = {
           bikeId: bike.id,
           startDate: startParam,
           endDate: endParam,
           pickupHub: cityParam,
           timeslot: slotParam,
-          destParam: destParam || ''
+          destParam: destParam || '',
+          targetStep: 3,
         };
         sessionStorage.setItem('ryvon-pending-booking', JSON.stringify(pendingBooking));
 
@@ -95,33 +99,41 @@ export default function Booking() {
         setCurrentStep(3);
       }
     }
-  }, [startParam, endParam, cityParam, slotParam, stepParam, user, bike.id]);
+  }, [startParam, endParam, cityParam, slotParam, stepParam, userId, bike.id, destParam]);
 
-  // Restore pending booking state if user returns from login/registration
+  // Restore pending booking state once if user returns from login/registration
   useEffect(() => {
     try {
       const pendingStr = sessionStorage.getItem('ryvon-pending-booking');
       if (pendingStr) {
         const pending = JSON.parse(pendingStr);
         if (pending && (!pending.bikeId || pending.bikeId === bike.id)) {
-          if (pending.startDate) setStartDate(pending.startDate);
-          if (pending.endDate) setEndDate(pending.endDate);
+          if (pending.startDate && pending.startDate >= today) setStartDate(pending.startDate);
+          if (pending.endDate && (!pending.startDate || pending.endDate > pending.startDate)) setEndDate(pending.endDate);
           if (pending.pickupHub) setPickupHub(pending.pickupHub);
           if (pending.timeslot) setTimeslot(pending.timeslot);
           if (Array.isArray(pending.selectedExtras)) setSelectedExtras(pending.selectedExtras);
           if (pending.paymentMode) setPaymentMode(pending.paymentMode);
-          if (pending.appliedCoupon) setAppliedCoupon(pending.appliedCoupon);
+          if (pending.appliedCoupon) {
+            setAppliedCoupon(pending.appliedCoupon);
+            setCouponInput(pending.appliedCoupon);
+          }
 
-          if (user) {
-            setCurrentStep(3);
-            toast(`Welcome back, ${user.name || 'Rider'}! Please review your details and confirm your reservation.`);
+          if (userId) {
+            if (pending.targetStep === 3 || stepParam === '3' || stepParam === 'payment') {
+              setCurrentStep(3);
+            } else if (stepParam === '2' || stepParam === 'extras') {
+              setCurrentStep(2);
+            }
+            sessionStorage.removeItem('ryvon-pending-booking');
+            toast(`Welcome back, ${user?.name || 'Rider'}! Your ride details are ready.`);
           }
         }
       }
     } catch (e) {
       console.warn('Error restoring pending booking:', e);
     }
-  }, [user, bike.id]);
+  }, [userId, bike.id, stepParam, today]);
 
   useEffect(() => {
     if (user) {
@@ -166,7 +178,8 @@ export default function Booking() {
         selectedExtras,
         appliedCoupon,
         paymentMode,
-        destParam: destParam || ''
+        destParam: destParam || '',
+        targetStep: 3,
       };
       sessionStorage.setItem('ryvon-pending-booking', JSON.stringify(pendingBooking));
 
@@ -184,7 +197,8 @@ export default function Booking() {
   // Calculate duration in days
   const duration = dateValidation.isValid ? dateValidation.days : 1;
 
-  // Step 2: Extras
+  // Step 2: Extras (synced with backend prices when API is reachable)
+  const [extrasCatalog, setExtrasCatalog] = useState(RENTAL_EXTRAS);
   const [extrasFilter, setExtrasFilter] = useState('all');
   const [selectedExtras, setSelectedExtras] = useState(() => {
     return RENTAL_EXTRAS.filter(x => x.defaultSelected).map(x => x.id);
@@ -210,6 +224,7 @@ export default function Booking() {
   const [bookingError, setBookingError] = useState('');
   const [paymentConfig, setPaymentConfig] = useState({ enabled: false, provider: 'none', mode: 'disabled' });
   const [termsData, setTermsData] = useState(null);
+  const [serverQuote, setServerQuote] = useState(null);
   const [acceptAgreement, setAcceptAgreement] = useState(false);
   const [showFullTerms, setShowFullTerms] = useState(false);
 
@@ -221,23 +236,110 @@ export default function Booking() {
     api.get('/bookings/terms/current')
       .then((res) => { if (active && res?.terms) setTermsData(res.terms); })
       .catch(() => {});
+    api.get('/extras')
+      .then((res) => {
+        if (!active || !Array.isArray(res)) return;
+        const priceById = new Map(res.map((item) => [item.id, item.price]));
+        setExtrasCatalog(
+          RENTAL_EXTRAS.map((item) =>
+            priceById.has(item.id) ? { ...item, price: priceById.get(item.id) } : item
+          )
+        );
+      })
+      .catch(() => {});
     return () => { active = false; };
   }, []);
 
-  // Financial calculations
-  const baseRental = bike.price * duration;
-  const selectedExtrasObjects = RENTAL_EXTRAS.filter(x => selectedExtras.includes(x.id));
-  const extrasDaily = selectedExtrasObjects.reduce((acc, x) => acc + x.price, 0);
-  const extrasTotal = extrasDaily * duration;
-  const sanitization = 149;
-  const discountRate = appliedCoupon === 'WANDER20' ? 0.2 : 0;
-  const discountAmount = Math.round(baseRental * discountRate);
-  const subtotalBeforeGst = baseRental - discountAmount + extrasTotal + sanitization;
-  const gst = Math.round(subtotalBeforeGst * 0.18);
-  const totalPayable = subtotalBeforeGst + gst;
+  // Live availability check in Step 1 whenever bike/dates/hub change
+  useEffect(() => {
+    if (!dateValidation.isValid) {
+      setAvailability({ loading: false, checked: false, available: true, reason: null });
+      return;
+    }
+    let active = true;
+    setAvailability((prev) => ({ ...prev, loading: true }));
+    const timer = setTimeout(() => {
+      const qs = new URLSearchParams({ start: startDate, end: endDate });
+      if (pickupHub) qs.set('hub', pickupHub);
+      api.get(`/bikes/${encodeURIComponent(bike.id)}/availability?${qs.toString()}`)
+        .then((res) => {
+          if (!active || !res) return;
+          setAvailability({
+            loading: false,
+            checked: true,
+            available: Boolean(res.available),
+            reason: res.reason || null,
+            availableUnits: res.availableUnits ?? null,
+            totalUnits: res.totalUnits ?? null,
+          });
+        })
+        .catch(() => {
+          if (active) setAvailability({ loading: false, checked: false, available: true, reason: null });
+        });
+    }, 150);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [bike.id, startDate, endDate, pickupHub, dateValidation.isValid]);
+
+  // Authoritative quote preview from backend so pricing always matches server computation
+  useEffect(() => {
+    if (!dateValidation.isValid) {
+      setServerQuote(null);
+      return;
+    }
+    let active = true;
+    const extraIds = selectedExtras.filter(id => id && id !== 'helmet');
+    const timer = setTimeout(() => {
+      api.post('/bookings/quote', {
+        bikeId: bike.id,
+        startDate,
+        endDate,
+        extras: extraIds,
+        couponCode: appliedCoupon || undefined,
+      })
+        .then((res) => {
+          if (active && res?.price) setServerQuote(res);
+        })
+        .catch(() => {
+          if (active) setServerQuote(null);
+        });
+    }, 120);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [bike.id, startDate, endDate, selectedExtras, appliedCoupon, dateValidation.isValid]);
+
+  // Financial calculations (authoritative server quote when available, instant local fallback)
+  const selectedExtrasObjects = extrasCatalog.filter(x => selectedExtras.includes(x.id));
+  const localBaseRental = bike.price * duration;
+  const localExtrasDaily = selectedExtrasObjects.reduce((acc, x) => acc + x.price, 0);
+  const localExtrasTotal = localExtrasDaily * duration;
+  const localSanitization = 149;
+  const localDiscountRate = appliedCoupon === 'WANDER20' ? 0.2 : 0;
+  const localDiscountAmount = Math.round(localBaseRental * localDiscountRate);
+  const localSubtotalBeforeGst = localBaseRental - localDiscountAmount + localExtrasTotal + localSanitization;
+  const localGst = Math.round(localSubtotalBeforeGst * 0.18);
+  const localTotalPayable = localSubtotalBeforeGst + localGst;
+
+  const qPrice = serverQuote?.price;
+  const baseRental = qPrice?.rentalAmount ?? localBaseRental;
+  const extrasTotal = qPrice?.extrasAmount ?? localExtrasTotal;
+  const sanitization = qPrice?.serviceFee ?? localSanitization;
+  const discountAmount = qPrice?.discountAmount ?? localDiscountAmount;
+  const gst = qPrice?.gstAmount ?? localGst;
+  const totalPayable = qPrice?.totalAmount ?? localTotalPayable;
 
   const handleApplyCoupon = () => {
-    if (couponInput.trim().toUpperCase() === 'WANDER20') {
+    const code = couponInput.trim().toUpperCase();
+    if (!code) {
+      setAppliedCoupon('');
+      toast('Coupon cleared.');
+      return;
+    }
+    if (code === 'WANDER20') {
       setAppliedCoupon('WANDER20');
       toast('Coupon WANDER20 applied! 20% discount granted.');
     } else {
@@ -332,7 +434,8 @@ export default function Booking() {
         selectedExtras,
         appliedCoupon,
         paymentMode,
-        destParam: destParam || ''
+        destParam: destParam || '',
+        targetStep: 3,
       };
       sessionStorage.setItem('ryvon-pending-booking', JSON.stringify(pendingBooking));
 
@@ -342,6 +445,21 @@ export default function Booking() {
         redirectUrl: `/booking?bike=${bike.id}&step=3`,
         cancelText: 'Continue Exploring'
       });
+      return;
+    }
+
+    if (!fullName || fullName.trim().length < 2) {
+      setBookingError('Please enter your full name (at least 2 characters).');
+      return;
+    }
+
+    if (!phone || !/^[+0-9 ()-]{7,20}$/.test(phone.trim())) {
+      setBookingError('Please enter a valid phone number (7–20 digits).');
+      return;
+    }
+
+    if (!email || !email.includes('@')) {
+      setBookingError('Please enter a valid email address.');
       return;
     }
 
@@ -369,7 +487,17 @@ export default function Booking() {
         agreementVersion: termsData?.version || undefined,
       };
 
-      const apiRes = await api.post('/bookings', payload);
+      let apiRes;
+      try {
+        apiRes = await api.post('/bookings', payload);
+      } catch (firstErr) {
+        if (firstErr?.status === 403 && firstErr?.code === 'CSRF_TOKEN_INVALID') {
+          await refreshMe();
+          apiRes = await api.post('/bookings', payload);
+        } else {
+          throw firstErr;
+        }
+      }
       const created = apiRes?.booking || apiRes;
       if (!created || !created.id) {
         throw new Error('Booking service returned an unexpected response.');
@@ -405,8 +533,31 @@ export default function Booking() {
       toast(`Booking hold created (${finalBookingRecord.id}) — Status: ${finalBookingRecord.operationalStatus}`);
     } catch (err) {
       console.error('Booking failed:', err);
-      setBookingError(err.message || 'Unable to create booking request. Please try again.');
-      toast(`⚠️ ${err.message || 'Booking request failed'}`);
+      if (err?.status === 401) {
+        const pendingBooking = {
+          bikeId: bike.id,
+          startDate,
+          endDate,
+          pickupHub,
+          timeslot,
+          selectedExtras,
+          appliedCoupon,
+          paymentMode,
+          destParam: destParam || '',
+          targetStep: 3,
+        };
+        sessionStorage.setItem('ryvon-pending-booking', JSON.stringify(pendingBooking));
+        setBookingError('Your session has expired. Please sign in to complete your booking.');
+        openModal('authRequired', {
+          title: 'Session Expired',
+          description: 'Please sign in again to place your booking hold. Your selected bike, dates, and extras are saved.',
+          redirectUrl: `/booking?bike=${bike.id}&step=3`,
+          cancelText: 'Stay Here'
+        });
+      } else {
+        setBookingError(err.message || 'Unable to create booking request. Please try again.');
+        toast(`⚠️ ${err.message || 'Booking request failed'}`);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -638,8 +789,8 @@ export default function Booking() {
 
                     <div className="conf-receipt-lines">
                       <div className="conf-line">
-                        <span>Vehicle Rental ({b.duration} day{b.duration === 1 ? '' : 's'} × {money(b.dailyRate || bike.price)})</span>
-                        <strong>{money(b.rental || baseRental)}</strong>
+                        <span>Vehicle Rental ({b.duration} day{b.duration === 1 ? '' : 's'} × {money(b.dailyRate ?? bike.price)})</span>
+                        <strong>{money(b.rental ?? baseRental)}</strong>
                       </div>
                       <div className="conf-line">
                         <span>Rider Helmet &amp; Prep</span>
@@ -647,15 +798,21 @@ export default function Booking() {
                       </div>
                       <div className="conf-line">
                         <span>Selected Extras &amp; Equipment</span>
-                        <strong>{money(b.extrasTotal || extrasTotal)}</strong>
+                        <strong>{money(b.extrasTotal ?? extrasTotal)}</strong>
                       </div>
                       <div className="conf-line">
                         <span>Sanitization &amp; Pre-Trip Diagnostics</span>
-                        <span>{money(b.sanitization || sanitization)}</span>
+                        <span>{money(b.sanitization ?? sanitization)}</span>
                       </div>
+                      {(b.discount ?? discountAmount) > 0 && (
+                        <div className="conf-line" style={{ color: '#10b981' }}>
+                          <span>Coupon Discount ({b.couponCode || appliedCoupon || 'WANDER20'})</span>
+                          <strong>-{money(b.discount ?? discountAmount)}</strong>
+                        </div>
+                      )}
                       <div className="conf-line">
                         <span>Taxes &amp; GST (18%)</span>
-                        <span>{money(b.gst || gst)}</span>
+                        <span>{money(b.gst ?? gst)}</span>
                       </div>
                       <div className="conf-line conf-grand-total">
                         <div>
@@ -664,11 +821,11 @@ export default function Booking() {
                             Mode: {b.paymentMode || 'Instant UPI'} • Status: {b.paymentStatus || 'PENDING'}
                           </small>
                         </div>
-                        <span className="conf-total-val">{money(b.total || totalPayable)}</span>
+                        <span className="conf-total-val">{money(b.total ?? totalPayable)}</span>
                       </div>
                       <div className="conf-deposit-banner">
                         <div>
-                          <strong>Security Deposit Requirement: {money(b.deposit || bike.deposit)}</strong>
+                          <strong>Security Deposit Requirement: {money(b.deposit ?? bike.deposit)}</strong>
                           <small style={{ display: 'block', color: 'var(--ink-soft)' }}>
                             Refundable subject to clean return checklist &amp; traffic/damage reconciliation via configured provider timelines.
                           </small>
@@ -868,19 +1025,79 @@ export default function Booking() {
                     <div className="form-control">
                       <label>Pickup Hub Location</label>
                       <select name="hub" value={pickupHub} onChange={e => setPickupHub(e.target.value)}>
-                        <option value={cityParam}>{cityParam} {destParam ? '(Recommended for Route)' : ''}</option>
-                        <option value="Manali Base Hub">Manali Base Hub</option>
-                        <option value="Chandigarh Base Hub">Chandigarh Base Hub</option>
-                        <option value="Indiranagar Hub, Bengaluru">Indiranagar Hub, Bengaluru</option>
-                        <option value="Goa Coastal Hub">Goa Coastal Hub</option>
-                        <option value="Jaipur Base Hub">Jaipur Base Hub</option>
-                        <option value="Delhi City Hub">Delhi City Hub</option>
-                        <option value="Airport Delivery Hub">Airport Delivery Hub</option>
+                        {Array.from(new Set([
+                          cityParam,
+                          'Indiranagar Hub, Bengaluru',
+                          'Koramangala Hub, Bengaluru',
+                          'Manali Base Hub',
+                          'Chandigarh Base Hub',
+                          'Dehradun Base Hub',
+                          'Goa Coastal Hub',
+                          'Jaipur Base Hub',
+                          'Delhi City Hub',
+                          'Airport Delivery Hub'
+                        ].filter(Boolean))).map((hub) => (
+                          <option key={hub} value={hub}>
+                            {hub}{hub === cityParam && destParam ? ' (Recommended for Route)' : ''}
+                          </option>
+                        ))}
                       </select>
                     </div>
                   </div>
 
                   <DateErrorNotice error={dateValidation.error} />
+
+                  {dateValidation.isValid && availability.checked && (
+                    availability.available ? (
+                      <div
+                        style={{
+                          marginTop: '12px',
+                          padding: '10px 14px',
+                          borderRadius: '10px',
+                          background: 'rgba(16,185,129,0.1)',
+                          border: '1px solid rgba(16,185,129,0.35)',
+                          color: '#34d399',
+                          fontSize: '13px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                          flexWrap: 'wrap'
+                        }}
+                      >
+                        <span>
+                          ✓ <strong>{bike.name}</strong> is available for {startDate} → {endDate}
+                        </span>
+                      </div>
+                    ) : (
+                      <div
+                        role="alert"
+                        style={{
+                          marginTop: '12px',
+                          padding: '12px 14px',
+                          borderRadius: '10px',
+                          background: 'rgba(245,158,11,0.12)',
+                          border: '1px solid rgba(245,158,11,0.4)',
+                          color: '#fbbf24',
+                          fontSize: '13px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '10px',
+                          flexWrap: 'wrap'
+                        }}
+                      >
+                        <span>
+                          ⚠️ {availability.reason === 'IN_MAINTENANCE'
+                            ? `${bike.name} is currently under safety maintenance.`
+                            : `${bike.name} already has a reservation or hold overlapping ${startDate} → ${endDate}. Try different dates or pick another model.`}
+                        </span>
+                        <Link to="/bikes" className="btn btn-outline btn-sm">
+                          Browse Fleet →
+                        </Link>
+                      </div>
+                    )
+                  )}
 
                   <div style={{ marginTop: '20px', display: 'flex', justifyContent: 'flex-end' }}>
                     <button
@@ -950,7 +1167,7 @@ export default function Booking() {
                   </div>
 
                   <div className="extras-grid">
-                    {RENTAL_EXTRAS.filter(x => extrasFilter === 'all' || x.category === extrasFilter).map(extra => {
+                    {extrasCatalog.filter(x => extrasFilter === 'all' || x.category === extrasFilter).map(extra => {
                       const isSelected = selectedExtras.includes(extra.id);
                       return (
                         <div
@@ -1068,7 +1285,8 @@ export default function Booking() {
                       <label>Mobile Phone</label>
                       <input
                         required
-                        pattern="[0-9+ -]{10,}"
+                        minLength={7}
+                        maxLength={20}
                         placeholder="+91 98765 43210"
                         value={phone}
                         onChange={e => setPhone(e.target.value)}

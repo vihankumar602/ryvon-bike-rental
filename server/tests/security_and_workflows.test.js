@@ -22,6 +22,7 @@ const jwt = require('jsonwebtoken');
 const request = require('supertest');
 
 const config = require('../src/config');
+config.localVaultDir = path.resolve(__dirname, '../.tmp_security_test_vault');
 const prisma = require('../src/db');
 const app = require('../src/app');
 const totp = require('../src/utils/totp');
@@ -977,6 +978,87 @@ test('database resilience: Prisma P1001 outage during login returns 503 DATABASE
     assert.equal(res.body.error.code, 'DATABASE_UNAVAILABLE');
   } finally {
     prisma.user.findUnique = originalFindUnique;
+  }
+});
+
+test('booking self-healing: canonical bikes (vstrom250) and extras (knee-guards, rain-cover) auto-sync and book cleanly', async () => {
+  resetDbState();
+  const originalBikeUpsert = prisma.bike.upsert;
+  const originalExtraUpsert = prisma.rentalExtra.upsert;
+  prisma.bike.upsert = async ({ where, create }) => {
+    const existing = dbState.bikes.get(where.id);
+    if (existing) return existing;
+    const created = { ...create, rating: { toString: () => String(create.rating) } };
+    dbState.bikes.set(created.id, created);
+    return created;
+  };
+  prisma.rentalExtra.upsert = async ({ where, create, update }) => {
+    const existing = dbState.extras.get(where.id);
+    if (existing) {
+      Object.assign(existing, update);
+      return existing;
+    }
+    const created = { ...create };
+    dbState.extras.set(created.id, created);
+    return created;
+  };
+
+  try {
+    const riderToken = jwt.sign({ sub: '11111111-1111-4111-8111-111111111111', tv: 0 }, config.jwtSecret, { expiresIn: '1h' });
+    const res = await request(app)
+      .post('/api/bookings')
+      .set('Authorization', `Bearer ${riderToken}`)
+      .send({
+        bikeId: 'vstrom250',
+        startDate: futureDateStr(2),
+        endDate: futureDateStr(3),
+        pickupHub: 'Indiranagar Hub, Bengaluru',
+        pickupTime: '09:00 AM',
+        paymentMode: 'Instant UPI',
+        extras: ['knee-guards', 'rain-cover'],
+        acceptAgreement: true,
+        agreementVersion: 'v2026.1',
+      });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    const b = res.body.data.booking;
+    assert.equal(b.bikeId, 'vstrom250');
+    assert.equal(b.extrasTotal, 100 + 80);
+    assert.ok(b.extras.some((e) => e.id === 'knee-guards'));
+    assert.ok(b.extras.some((e) => e.id === 'rain-cover'));
+
+    const badExtra = await request(app)
+      .post('/api/bookings')
+      .set('Authorization', `Bearer ${riderToken}`)
+      .send({
+        bikeId: 'vstrom250',
+        startDate: futureDateStr(5),
+        endDate: futureDateStr(6),
+        pickupHub: 'Indiranagar Hub, Bengaluru',
+        pickupTime: '09:00 AM',
+        paymentMode: 'Instant UPI',
+        extras: ['teleporter'],
+        acceptAgreement: true,
+      });
+    assert.equal(badExtra.status, 400);
+    assert.match(badExtra.body.error.message, /Unknown extras: teleporter/);
+
+    const badBike = await request(app)
+      .post('/api/bookings')
+      .set('Authorization', `Bearer ${riderToken}`)
+      .send({
+        bikeId: 'unknown-bike-xyz',
+        startDate: futureDateStr(5),
+        endDate: futureDateStr(6),
+        pickupHub: 'Indiranagar Hub, Bengaluru',
+        pickupTime: '09:00 AM',
+        paymentMode: 'Instant UPI',
+        extras: [],
+        acceptAgreement: true,
+      });
+    assert.equal(badBike.status, 404);
+  } finally {
+    prisma.bike.upsert = originalBikeUpsert;
+    prisma.rentalExtra.upsert = originalExtraUpsert;
   }
 });
 

@@ -18,11 +18,6 @@ export default function DocumentSecurityCard() {
         <li><span className="doc-sec-check">✓</span> Not shared with third parties.</li>
         <li><span className="doc-sec-check">✓</span> Retained as per our data policy.</li>
       </ul>
-      <div className="doc-security-bg-shield" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="44" height="44" fill="currentColor">
-          <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3zm0 11a2 2 0 1 1 0-4 2 2 0 0 1 0 4z" />
-        </svg>
-      </div>
     </div>
   );
 }

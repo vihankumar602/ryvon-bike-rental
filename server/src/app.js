@@ -10,6 +10,12 @@ const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
 const app = express();
 app.disable('x-powered-by');
+app.use((req, _res, next) => {
+  if (req.url.startsWith('/api/api/')) {
+    req.url = req.url.slice(4);
+  }
+  next();
+});
 if (config.trustProxy) {
   app.set('trust proxy', /^\d+$/.test(config.trustProxy) ? Number(config.trustProxy) : config.trustProxy);
 } else if (process.env.VERCEL) {
@@ -34,6 +40,7 @@ const vercelOrigins = [
   process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null,
   process.env.VERCEL_BRANCH_URL ? `https://${process.env.VERCEL_BRANCH_URL}` : null,
   process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : null,
+  config.appPublicUrl ? config.appPublicUrl.replace(/\/+$/, '') : null,
 ].filter(Boolean);
 const allowedCors = config.corsOrigins.length
   ? (process.env.VERCEL ? [...new Set([...config.corsOrigins, ...vercelOrigins])] : config.corsOrigins)
@@ -67,6 +74,9 @@ app.use(
   })
 );
 app.use('/api/verification/documents', express.json({ limit: '8mb' }));
+app.use('/api/verification/qr', express.json({ limit: '8mb' }));
+app.use('/api/verification/driving-licence', express.json({ limit: '8mb' }));
+app.use('/api/verification/aadhaar', express.json({ limit: '4mb' }));
 app.use('/api/users', express.json({ limit: '300kb' }));
 app.use('/api', express.json({ limit: '50kb' }));
 
@@ -77,6 +87,7 @@ app.use('/api/ready', (req, res, next) => {
 });
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/users', require('./routes/users'));
+app.use('/api/phone', require('./routes/phone'));
 app.use('/api/verification', require('./routes/verification'));
 app.use('/api/bikes', require('./routes/bikes'));
 app.use('/api/assets', require('./routes/assets'));

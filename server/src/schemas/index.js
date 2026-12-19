@@ -51,6 +51,21 @@ const verifyPhoneRequest = z.object({
   phone,
 });
 
+const sendPhoneOtp = z.object({
+  phone: z.string({ required_error: 'Mobile number is required' }).max(20),
+  countryCode: z.string().trim().default('+91'),
+});
+
+const verifyPhoneOtp = z.object({
+  phone: z.string().max(20).optional(),
+  otp: z.string({ required_error: 'OTP is required' }).trim().regex(/^\d{6}$/, 'Enter a valid 6-digit numeric OTP'),
+});
+
+const changePhoneNumber = z.object({
+  phone: z.string({ required_error: 'Mobile number is required' }).max(20),
+  countryCode: z.string().trim().default('+91'),
+});
+
 const mfaVerify = z.object({
   code: z.string().trim().regex(/^\d{6}$/, 'Enter a 6-digit authenticator code'),
 });
@@ -148,28 +163,109 @@ const submitVerification = z.object({
   documentIds: z.array(z.string().uuid()).min(1).max(4).optional(),
   submissionMode: z.enum(['DOCUMENTS', 'PROVIDER']).optional(),
   licenceClass: z.preprocess(emptyToUndefined, z.string().trim().max(40).optional()),
-  dateOfBirth: dateOnly.optional(),
+  dateOfBirth: z.preprocess(emptyToUndefined, dateOnly.optional()),
   validFrom: dateOnly.optional(),
   expiresAt: dateOnly.optional(),
   hasIdp: z.boolean().optional(),
   idpReference: z.preprocess(emptyToUndefined, z.string().trim().max(40).optional()),
   hasHomeMotorcycleEndorsement: z.boolean().optional(),
   intendedStayDays: z.coerce.number().int().min(1).max(730).optional(),
+  passportNumber: z.preprocess(emptyToUndefined, z.string().trim().min(4).max(32).optional()),
+  nationality: z.preprocess(emptyToUndefined, z.string().trim().min(2).max(10).optional()),
+  passportExpiryDate: dateOnly.optional(),
   consentGiven: z.boolean(),
   consentVersion: z.string().trim().min(1).max(32).default('dpdp-kyc-v2026.1'),
   consentPurpose: z.string().trim().min(5).max(300).default('Verify rider identity and motorcycle driving eligibility prior to vehicle rental handover.'),
 });
 
+const verifyAadhaar = z.object({
+  method: z.enum(['OFFLINE_XML', 'OFFLINE_XML_ZIP', 'SECURE_QR', 'AUA', 'DIGILOCKER']).default('OFFLINE_XML'),
+  documentId: z.string().uuid().optional(),
+  xmlContent: z.string().max(1500000).optional(),
+  zipBase64: z.string().max(3000000).optional(),
+  shareCode: z.preprocess(emptyToUndefined, z.string().trim().regex(/^\d{4}$/, 'Share code must be 4 numeric digits').optional()),
+  qrPayload: z.string().max(16000).optional(),
+  vidOrToken: z.preprocess(emptyToUndefined, z.string().trim().min(4).max(128).optional()),
+  dateOfBirth: z.preprocess(emptyToUndefined, dateOnly.optional()),
+  consentGiven: z.boolean(),
+  consentVersion: z.string().trim().min(1).max(32).default('dpdp-kyc-v2026.1'),
+  consentPurpose: z.string().trim().min(5).max(300).default('Verify rider identity via UIDAI-compliant verification.'),
+});
+
+const verifyDrivingLicence = z.object({
+  method: z.enum(['PROVIDER', 'DIGILOCKER', 'QR']).default('PROVIDER'),
+  documentId: z.string().uuid().optional(),
+  licenceNumber: z.preprocess(emptyToUndefined, z.string().trim().min(4).max(32).optional()),
+  qrPayload: z.preprocess(emptyToUndefined, z.string().trim().min(10).max(4096).optional()),
+  dateOfBirth: z.preprocess(emptyToUndefined, dateOnly.optional()),
+  consentGiven: z.boolean(),
+  consentVersion: z.string().trim().min(1).max(32).default('dpdp-kyc-v2026.1'),
+  consentPurpose: z.string().trim().min(5).max(300).default('Verify motorcycle driving licence authenticity and validity.'),
+});
+
+const verifyDrivingLicenceUnified = z.object({
+  method: z.enum(['NUMBER', 'QR', 'PHOTO_PDF', 'PHOTO', 'PDF', 'DIGILOCKER']).default('NUMBER'),
+  countryCode: z.string().trim().min(2).max(10).default('IN'),
+  documentKind: z.enum(['DRIVING_LICENCE_FRONT', 'DRIVING_LICENCE_BACK', 'FOREIGN_DRIVING_LICENCE']).default('DRIVING_LICENCE_FRONT'),
+  licenceNumber: z.preprocess(emptyToUndefined, z.string().trim().min(4).max(32).optional()),
+  dateOfBirth: z.preprocess(emptyToUndefined, dateOnly.optional()),
+  qrPayload: z.preprocess(emptyToUndefined, z.string().trim().min(4).max(16000).optional()),
+  base64Data: z.preprocess(emptyToUndefined, z.string().min(12).max(7500000).optional()),
+  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']).optional(),
+  originalName: z.string().trim().min(1).max(120).optional(),
+  allowDuplicateRepeat: z.boolean().default(true),
+  consentGiven: z.boolean().default(true),
+  consentVersion: z.string().trim().min(1).max(32).default('dpdp-kyc-v2026.1'),
+});
+
+const verifyPassport = z.object({
+  method: z.enum(['PROVIDER', 'DIGILOCKER']).default('PROVIDER'),
+  documentId: z.string().uuid().optional(),
+  passportNumber: z.preprocess(emptyToUndefined, z.string().trim().min(4).max(32).optional()),
+  nationality: z.string().trim().min(2).max(10).default('IN'),
+  dateOfBirth: z.preprocess(emptyToUndefined, dateOnly.optional()),
+  expiryDate: dateOnly.optional(),
+  consentGiven: z.boolean(),
+  consentVersion: z.string().trim().min(1).max(32).default('dpdp-kyc-v2026.1'),
+  consentPurpose: z.string().trim().min(5).max(300).default('Verify rider passport validity and identity prior to rental.'),
+});
+
+const digilockerAuthorize = z.object({
+  scope: z.string().trim().max(200).optional(),
+  consentGiven: z.boolean().default(true),
+});
+
 const uploadDocument = z.object({
-  verificationId: z.string().uuid().optional(),
+  verificationId: z.preprocess(emptyToUndefined, z.string().uuid().optional()),
   documentKind: z.enum(['DRIVING_LICENCE_FRONT', 'DRIVING_LICENCE_BACK', 'FOREIGN_DRIVING_LICENCE', 'AADHAAR_CARD', 'PASSPORT', 'IDP', 'OTHER_ELIGIBILITY']),
   originalName: z.string().trim().min(1).max(120),
-  mimeType: z.enum(['image/jpeg', 'image/png', 'application/pdf']),
-  base64Data: z.string().min(12).max(7500000), // ~5MB binary encoded as base64
+  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']),
+  base64Data: z.preprocess(emptyToUndefined, z.string().min(12).max(7500000).optional()), // optional when uploaded via multipart/form-data
+});
+
+const verifyQrCredential = z.object({
+  documentSlot: z.enum([
+    'AUTO',
+    'AADHAAR_CARD',
+    'IDENTITY',
+    'DRIVING_LICENCE',
+    'DRIVING_LICENCE_FRONT',
+    'DRIVING_LICENCE_BACK',
+    'FOREIGN_DRIVING_LICENCE',
+    'IDP',
+    'PASSPORT',
+  ]).default('AUTO'),
+  qrPayload: z.preprocess(emptyToUndefined, z.string().trim().min(4).max(16000).optional()),
+  base64Data: z.preprocess(emptyToUndefined, z.string().min(12).max(7500000).optional()),
+  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']).optional(),
+  originalName: z.string().trim().min(1).max(120).optional(),
+  dateOfBirth: z.preprocess(emptyToUndefined, dateOnly.optional()),
+  consentGiven: z.boolean().default(true),
+  consentVersion: z.string().trim().min(1).max(32).default('dpdp-kyc-v2026.1'),
 });
 
 const reviewVerification = z.object({
-  status: z.enum(['VERIFIED', 'REJECTED', 'RESUBMISSION_REQUIRED', 'NEEDS_MANUAL_REVIEW', 'EXPIRED']),
+  status: z.enum(['VERIFIED', 'REJECTED', 'RESUBMISSION_REQUIRED', 'NEEDS_MANUAL_REVIEW', 'PENDING_MANUAL_REVIEW', 'EXPIRED']),
   reasonCode: z.string().trim().min(2).max(80),
   reviewerNotes: z.string().trim().max(500).optional(),
   inPersonVerified: z.boolean().optional(),
@@ -267,6 +363,9 @@ module.exports = {
   resetPasswordConfirm,
   verifyTokenConfirm,
   verifyPhoneRequest,
+  sendPhoneOtp,
+  verifyPhoneOtp,
+  changePhoneNumber,
   mfaVerify,
   mfaChallengeLogin,
   updateProfile,
@@ -279,7 +378,13 @@ module.exports = {
   listBikesQuery,
   availabilityQuery,
   submitVerification,
+  verifyAadhaar,
+  verifyDrivingLicence,
+  verifyDrivingLicenceUnified,
+  verifyPassport,
+  digilockerAuthorize,
   uploadDocument,
+  verifyQrCredential,
   reviewVerification,
   createAsset,
   updateAsset,

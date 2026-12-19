@@ -12,6 +12,38 @@ function getMissingEnvVars() {
   return missing;
 }
 
+function resolveVercelApiUrl(req) {
+  const rawUrl = String(req.url || '/');
+  try {
+    const parsed = new URL(rawUrl, 'http://localhost');
+    const rewrittenPath = parsed.searchParams.get('__vercel_path');
+    if (rewrittenPath !== null) {
+      parsed.searchParams.delete('__vercel_path');
+      const cleanedSubpath = String(rewrittenPath || '').replace(/^\/+/, '').replace(/^api\/+/, '');
+      const qs = parsed.searchParams.toString();
+      return `/api/${cleanedSubpath}${qs ? `?${qs}` : ''}`.replace(/\/+(?=\?|$)/, '') || '/api';
+    }
+  } catch {
+    // fall through to header resolution
+  }
+
+  if (rawUrl.startsWith('/api/index.js')) {
+    const originalHeader =
+      req.headers['x-vercel-original-url'] ||
+      req.headers['x-forwarded-uri'] ||
+      req.headers['x-invoke-path'] ||
+      req.headers['x-matched-path'] ||
+      '';
+    const candidate = String(originalHeader || '');
+    if (candidate.startsWith('/api/') && !candidate.startsWith('/api/index.js')) {
+      return candidate;
+    }
+  } else if (rawUrl && !rawUrl.startsWith('/api')) {
+    return `/api${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`;
+  }
+  return rawUrl;
+}
+
 module.exports = (req, res) => {
   const missing = getMissingEnvVars();
   if (missing.length > 0) {
@@ -39,6 +71,11 @@ module.exports = (req, res) => {
         message: 'Backend initialization failed.'
       }
     });
+  }
+
+  req.url = resolveVercelApiUrl(req);
+  if (req.url.startsWith('/api/api/')) {
+    req.url = req.url.slice(4);
   }
 
   return app(req, res);

@@ -10,11 +10,20 @@
  */
 
 export const getTodayDateString = () => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
+  } catch {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
 };
 
 export const addDays = (dateStr, days) => {
@@ -106,6 +115,14 @@ export const validateBookingDates = (pickupDateStr, returnDateStr) => {
   }
 
   const days = calculateDurationDays(pickupDateStr, returnDateStr);
+
+  if (days > 30) {
+    return {
+      isValid: false,
+      error: 'Maximum rental length is 30 days. Please choose a shorter trip window.',
+      days
+    };
+  }
 
   return {
     isValid: true,

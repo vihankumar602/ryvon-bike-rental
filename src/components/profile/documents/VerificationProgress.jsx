@@ -4,6 +4,8 @@ export default function VerificationProgress({
   progressPct,
   progressSubLabel,
   uploadedRequiredCount,
+  verifiedCount = 0,
+  isSubmittedForReview = false,
   isUnderReview,
   isVerified,
   isResubmission,
@@ -13,7 +15,7 @@ export default function VerificationProgress({
   const effectivePct = isVerified ? 100 : progressPct;
   const dashOffset = circumference - (effectivePct / 100) * circumference;
 
-  const docsUploadedDone = isVerified || isUnderReview || uploadedRequiredCount >= 2;
+  const docsUploadedDone = isVerified || isSubmittedForReview || isUnderReview || uploadedRequiredCount >= 2;
 
   return (
     <div className="doc-vp-card" aria-label="Verification Progress">
@@ -126,8 +128,16 @@ export default function VerificationProgress({
         </div>
       </div>
 
-      {/* Bottom Status Banner */}
-      {isVerified ? (
+      {/* Bottom Dynamic Verification Status Card */}
+      {isSubmittedForReview ? (
+        <div className="doc-vp-banner is-verified" role="status">
+          <span className="doc-vp-seal" aria-hidden="true">✓</span>
+          <div className="doc-vp-banner-copy">
+            <strong>Submitted for Review</strong>
+            <p>Both verified documents have been submitted and are now under review.</p>
+          </div>
+        </div>
+      ) : isVerified ? (
         <div className="doc-vp-banner is-verified" role="status">
           <span className="doc-vp-seal" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -143,27 +153,27 @@ export default function VerificationProgress({
         <div className="doc-vp-banner is-danger" role="status">
           <span className="doc-vp-seal is-danger" aria-hidden="true">!</span>
           <div className="doc-vp-banner-copy">
-            <strong>Resubmission Required</strong>
-            <p>Please replace the flagged document and click Submit for Verification.</p>
+            <strong>Rejected — Action Needed</strong>
+            <p>Please replace the flagged document before submitting for review.</p>
           </div>
         </div>
       ) : isUnderReview ? (
         <div className="doc-vp-banner is-review" role="status">
           <span className="doc-vp-seal is-review" aria-hidden="true">⏳</span>
           <div className="doc-vp-banner-copy">
-            <strong>Under Review</strong>
-            <p>Your identity documents have been submitted and are awaiting verification.</p>
+            <strong>Manual Review Required</strong>
+            <p>Your identity documents have been received and are pending verification against authorized records ({verifiedCount}/2 verified).</p>
           </div>
         </div>
       ) : (
-        <div className="doc-vp-banner is-pending" role="status">
-          <span className="doc-vp-seal is-pending" aria-hidden="true">📄</span>
+        <div className="doc-vp-banner is-review" role="status">
+          <span className="doc-vp-seal is-review" aria-hidden="true">⏳</span>
           <div className="doc-vp-banner-copy">
-            <strong>{uploadedRequiredCount >= 2 ? 'Ready to Submit' : 'Upload Required Documents'}</strong>
+            <strong>{uploadedRequiredCount >= 2 ? 'Pending Verification' : 'Pending'}</strong>
             <p>
               {uploadedRequiredCount >= 2
-                ? 'Both documents are uploaded. Confirm consent and click Submit for Verification.'
-                : `Upload ${2 - uploadedRequiredCount} more mandatory document${2 - uploadedRequiredCount > 1 ? 's' : ''} to proceed.`}
+                ? `${verifiedCount}/2 documents verified. Both documents must be verified before clicking Submit for Review.`
+                : `Upload ${2 - uploadedRequiredCount} more mandatory document${2 - uploadedRequiredCount > 1 ? 's' : ''} to start verification.`}
             </p>
           </div>
         </div>

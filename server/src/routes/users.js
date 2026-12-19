@@ -28,6 +28,8 @@ router.patch('/me', requireAuth, requireCsrf, validate({ body: schemas.updatePro
     if (b.phone !== req.user.phone) {
       data.phoneVerified = false;
       data.phoneVerifiedAt = null;
+      data.phoneVerificationStatus = b.phone ? 'PENDING' : 'NOT_ADDED';
+      data.phoneProviderRef = null;
     }
   }
 

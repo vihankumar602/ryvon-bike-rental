@@ -12,6 +12,15 @@ function verifPill(verif, uploadedDoc) {
   return { text: 'Not Started', cls: 'is-idle', icon: '' };
 }
 
+import { useEffect as usePhoneOtpEffect, useState as usePhoneOtpState } from 'react';
+import phoneOtpApi from '../../utils/api';
+import {
+  extractIndianLocalNumber,
+  maskIndianPhone,
+  sanitizeIndianMobileInput,
+  validateIndianMobile,
+} from '../../utils/phoneValidation';
+
 export default function PersonalInfoPanel({
   user,
   profileData,
@@ -21,7 +30,190 @@ export default function PersonalInfoPanel({
   onOpenEditProfile,
   onOpenEmergencyModal,
   onNavigateTab,
+  onPhoneUpdated,
 }) {
+  const existingDigits = extractIndianLocalNumber(profileData?.phone || user?.phone || '');
+  const [phoneInput, setPhoneInput] = usePhoneOtpState(existingDigits);
+  const [otpInput, setOtpInput] = usePhoneOtpState('');
+  const [isEditingPhone, setIsEditingPhone] = usePhoneOtpState(false);
+  const [isOtpStep, setIsOtpStep] = usePhoneOtpState(false);
+  const [phoneStatus, setPhoneStatus] = usePhoneOtpState(null);
+  const [phoneError, setPhoneError] = usePhoneOtpState('');
+  const [phoneSuccess, setPhoneSuccess] = usePhoneOtpState('');
+  const [sendingOtp, setSendingOtp] = usePhoneOtpState(false);
+  const [verifyingOtp, setVerifyingOtp] = usePhoneOtpState(false);
+  const [cooldownLeft, setCooldownLeft] = usePhoneOtpState(0);
+  const [activeOtpPhone, setActiveOtpPhone] = usePhoneOtpState('');
+
+  usePhoneOtpEffect(() => {
+    const nextDigits = extractIndianLocalNumber(profileData?.phone || user?.phone || '');
+    if (!isEditingPhone) {
+      setPhoneInput(nextDigits);
+    }
+  }, [profileData?.phone, user?.phone, isEditingPhone]);
+
+  usePhoneOtpEffect(() => {
+    let mounted = true;
+    if (!user?.id) return undefined;
+    phoneOtpApi.get('/phone/verification-status')
+      .then((res) => {
+        if (!mounted || !res) return;
+        setPhoneStatus(res);
+        if (res.activeTransaction?.resendAvailableAt) {
+          const secs = Math.max(0, Math.ceil((new Date(res.activeTransaction.resendAvailableAt).getTime() - Date.now()) / 1000));
+          if (secs > 0) setCooldownLeft(secs);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [user?.id, user?.phone, user?.phoneVerified]);
+
+  usePhoneOtpEffect(() => {
+    if (cooldownLeft <= 0) return undefined;
+    const timer = setInterval(() => {
+      setCooldownLeft((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [cooldownLeft]);
+
+  const effectiveVerified = Boolean(
+    user?.phoneVerified && (phoneStatus ? phoneStatus.phoneVerified : true)
+  );
+  const effectiveStatus = phoneStatus?.status || (effectiveVerified ? 'VERIFIED' : (existingDigits ? 'PENDING' : 'NOT_ADDED'));
+  const displayPhone = profileData?.phone || phoneStatus?.phone || '';
+
+  const handleOpenPhoneFlow = (changeMode = false) => {
+    setPhoneError('');
+    setPhoneSuccess('');
+    setOtpInput('');
+    setPhoneInput(changeMode ? '' : existingDigits);
+    setIsOtpStep(false);
+    setIsEditingPhone(true);
+  };
+
+  const handleCancelPhoneFlow = () => {
+    setIsEditingPhone(false);
+    setIsOtpStep(false);
+    setOtpInput('');
+    setPhoneError('');
+    setPhoneSuccess('');
+    setPhoneInput(existingDigits);
+  };
+
+  const handlePhoneInputChange = (e) => {
+    const raw = e.target.value;
+    if (/[^0-9]/.test(raw)) {
+      setPhoneError('Enter digits only (0-9). Alphabets and special characters are not allowed.');
+    } else {
+      setPhoneError('');
+    }
+    setPhoneSuccess('');
+    setPhoneInput(sanitizeIndianMobileInput(raw));
+  };
+
+  const handleSendOtp = async (e) => {
+    if (e) e.preventDefault();
+    setPhoneError('');
+    setPhoneSuccess('');
+
+    const check = validateIndianMobile(phoneInput);
+    if (!check.valid) {
+      setPhoneError(check.error);
+      return;
+    }
+
+    setSendingOtp(true);
+    try {
+      const currentDigits = extractIndianLocalNumber(displayPhone);
+      if (effectiveVerified && currentDigits && currentDigits !== check.normalized) {
+        await phoneOtpApi.put('/phone/change-number', {
+          phone: check.normalized,
+          countryCode: '+91',
+        });
+        await onPhoneUpdated?.();
+      }
+
+      const res = await phoneOtpApi.post('/phone/send-otp', {
+        phone: check.normalized,
+        countryCode: '+91',
+      });
+
+      setActiveOtpPhone(check.normalized);
+      setIsOtpStep(true);
+      setOtpInput('');
+      setCooldownLeft(res?.cooldownSeconds || 45);
+      setPhoneSuccess(`A 6-digit OTP has been sent to ${res?.phoneMasked || maskIndianPhone(check.normalized)}.`);
+      setPhoneStatus((prev) => ({
+        ...(prev || {}),
+        status: 'PENDING',
+        phoneVerified: false,
+        phone: `+91 ${check.normalized}`,
+        phoneMasked: res?.phoneMasked || maskIndianPhone(check.normalized),
+        activeTransaction: {
+          id: res?.transactionId,
+          expiresAt: res?.expiresAt,
+          resendAvailableAt: res?.resendAvailableAt,
+          attemptsRemaining: 5,
+        },
+      }));
+      await onPhoneUpdated?.();
+    } catch (err) {
+      if (err?.code === 'OTP_COOLDOWN' && err?.details?.retryAfterSeconds) {
+        setCooldownLeft(err.details.retryAfterSeconds);
+        setIsOtpStep(true);
+        setActiveOtpPhone(check.normalized);
+      }
+      setPhoneError(err?.message || 'Unable to send OTP right now. Please try again.');
+    } finally {
+      setSendingOtp(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e) => {
+    if (e) e.preventDefault();
+    setPhoneError('');
+    setPhoneSuccess('');
+
+    const cleanOtp = String(otpInput || '').replace(/\D/g, '').slice(0, 6);
+    if (cleanOtp.length !== 6) {
+      setPhoneError('Please enter the complete 6-digit OTP sent to your mobile.');
+      return;
+    }
+
+    setVerifyingOtp(true);
+    try {
+      const target = activeOtpPhone || extractIndianLocalNumber(phoneInput || displayPhone);
+      const res = await phoneOtpApi.post('/phone/verify-otp', {
+        phone: target,
+        otp: cleanOtp,
+      });
+
+      setPhoneStatus((prev) => ({
+        ...(prev || {}),
+        status: 'VERIFIED',
+        phoneVerified: true,
+        phoneVerifiedAt: res?.verifiedAt || new Date().toISOString(),
+        phone: res?.user?.phone || `+91 ${target}`,
+        activeTransaction: null,
+      }));
+      setIsOtpStep(false);
+      setIsEditingPhone(false);
+      setOtpInput('');
+      setPhoneSuccess('Mobile number verified successfully.');
+      await onPhoneUpdated?.();
+    } catch (err) {
+      if (err?.code === 'OTP_EXPIRED') {
+        setPhoneStatus((prev) => (prev ? { ...prev, status: 'EXPIRED', phoneVerified: false } : prev));
+      } else if (err?.code === 'MAX_OTP_ATTEMPTS') {
+        setPhoneStatus((prev) => (prev ? { ...prev, status: 'FAILED', phoneVerified: false } : prev));
+      }
+      setPhoneError(err?.message || 'OTP verification failed. Please check the code and try again.');
+    } finally {
+      setVerifyingOtp(false);
+    }
+  };
   const dlVerif = verifications.find((v) => v.kind === 'DRIVING_LICENCE');
   const idVerif = verifications.find((v) => v.kind === 'IDENTITY');
   const dlDoc = documents.find((d) => d.documentKind === 'DRIVING_LICENCE_FRONT');
@@ -138,17 +330,166 @@ export default function PersonalInfoPanel({
                 </span>
               </div>
 
-              <div className="pi-detail-row">
+              <div className="pi-detail-row pi-phone-detail-row">
                 <span className="pi-detail-lbl"><span aria-hidden="true">📞</span> Phone Number</span>
                 <span className="pi-detail-val">
-                  {profileData.phone ? <strong>{profileData.phone}</strong> : <em className="pi-empty-val">Not added</em>}
+                  {displayPhone ? (
+                    <strong>{existingDigits ? `+91 ${existingDigits}` : displayPhone}</strong>
+                  ) : (
+                    <em className="pi-empty-val">Not added</em>
+                  )}
                 </span>
-                {profileData.phone ? (
-                  <span className={`pi-inline-badge ${user?.phoneVerified ? 'is-green' : 'is-slate'}`}>
-                    {user?.phoneVerified ? '✓ Verified' : 'Unverified'}
-                  </span>
-                ) : <span />}
+                <div className="pi-phone-actions">
+                  {effectiveVerified ? (
+                    <>
+                      <span className="pi-inline-badge is-green">✓ Verified</span>
+                      {!isEditingPhone && (
+                        <button
+                          type="button"
+                          className="rp-pill-btn pi-phone-action-btn"
+                          onClick={() => handleOpenPhoneFlow(true)}
+                        >
+                          Change
+                        </button>
+                      )}
+                    </>
+                  ) : displayPhone ? (
+                    <>
+                      <span className={`pi-inline-badge ${effectiveStatus === 'EXPIRED' || effectiveStatus === 'FAILED' ? 'is-amber' : 'is-slate'}`}>
+                        {effectiveStatus === 'EXPIRED' ? 'Expired' : effectiveStatus === 'FAILED' ? 'Failed' : 'Unverified'}
+                      </span>
+                      {!isEditingPhone && (
+                        <>
+                          <button
+                            type="button"
+                            className="rp-pill-btn pi-phone-action-btn"
+                            onClick={() => handleOpenPhoneFlow(false)}
+                          >
+                            Verify
+                          </button>
+                          <button
+                            type="button"
+                            className="rp-pill-btn pi-phone-action-btn"
+                            onClick={() => handleOpenPhoneFlow(true)}
+                          >
+                            Change
+                          </button>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    !isEditingPhone && (
+                      <button
+                        type="button"
+                        className="rp-pill-btn pi-phone-action-btn"
+                        onClick={() => handleOpenPhoneFlow(false)}
+                      >
+                        Verify
+                      </button>
+                    )
+                  )}
+                </div>
               </div>
+
+              {(isEditingPhone || phoneSuccess) && (
+                <div className="pi-phone-inline-box">
+                  {phoneSuccess && !isEditingPhone && (
+                    <div className="pi-phone-feedback is-success" role="status">
+                      {phoneSuccess}
+                    </div>
+                  )}
+
+                  {isEditingPhone && (
+                    <>
+                      <div className="pi-phone-input-group">
+                        <span className="pi-phone-prefix" aria-label="India country code">+91</span>
+                        <input
+                          type="tel"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          maxLength={10}
+                          autoComplete="tel-national"
+                          className="pi-phone-input"
+                          placeholder="Enter 10-digit mobile number"
+                          value={phoneInput}
+                          onChange={handlePhoneInputChange}
+                          aria-label="10-digit Indian mobile number"
+                          disabled={sendingOtp || verifyingOtp}
+                        />
+                        <button
+                          type="button"
+                          className="rp-pill-btn pi-phone-send-btn"
+                          onClick={handleSendOtp}
+                          disabled={sendingOtp || verifyingOtp || (isOtpStep && cooldownLeft > 0)}
+                        >
+                          {sendingOtp
+                            ? 'Sending...'
+                            : isOtpStep
+                              ? (cooldownLeft > 0 ? `Resend in ${cooldownLeft}s` : 'Resend OTP')
+                              : 'Send OTP'}
+                        </button>
+                        <button
+                          type="button"
+                          className="rp-pill-btn pi-phone-cancel-btn"
+                          onClick={handleCancelPhoneFlow}
+                          disabled={sendingOtp || verifyingOtp}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+
+                      {effectiveVerified && (
+                        <div className="pi-phone-hint">
+                          Changing your verified mobile number clears its verified status until the new number completes OTP verification.
+                        </div>
+                      )}
+
+                      {isOtpStep && (
+                        <div className="pi-otp-row">
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            pattern="[0-9]*"
+                            maxLength={6}
+                            autoComplete="one-time-code"
+                            className="pi-otp-input"
+                            placeholder="Enter 6-digit OTP"
+                            value={otpInput}
+                            onChange={(e) => {
+                              setPhoneError('');
+                              setOtpInput(String(e.target.value || '').replace(/\D/g, '').slice(0, 6));
+                            }}
+                            aria-label="6-digit SMS OTP"
+                            disabled={verifyingOtp}
+                          />
+                          <button
+                            type="button"
+                            className="rp-pill-btn pi-otp-verify-btn"
+                            onClick={handleVerifyOtp}
+                            disabled={verifyingOtp || otpInput.length !== 6}
+                          >
+                            {verifyingOtp ? 'Verifying...' : 'Verify OTP'}
+                          </button>
+                          <span className="pi-phone-hint">
+                            Sent to {maskIndianPhone(activeOtpPhone || phoneInput)}. Expires in 5 minutes.
+                          </span>
+                        </div>
+                      )}
+
+                      {phoneError && (
+                        <div className="pi-phone-feedback is-error" role="alert">
+                          {phoneError}
+                        </div>
+                      )}
+                      {phoneSuccess && (
+                        <div className="pi-phone-feedback is-success" role="status">
+                          {phoneSuccess}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
 
               <div className="pi-detail-row">
                 <span className="pi-detail-lbl"><span aria-hidden="true">⚧</span> Gender</span>

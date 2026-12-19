@@ -1,0 +1,12 @@
+-- Step 1: Add all new VerificationStatus enum values in a dedicated transaction
+-- so subsequent migrations can safely reference them (PostgreSQL 55P04 requirement).
+
+ALTER TYPE "VerificationStatus" ADD VALUE IF NOT EXISTS 'DOCUMENT_UPLOADED';
+ALTER TYPE "VerificationStatus" ADD VALUE IF NOT EXISTS 'PROCESSING';
+ALTER TYPE "VerificationStatus" ADD VALUE IF NOT EXISTS 'PENDING_MANUAL_REVIEW';
+ALTER TYPE "VerificationStatus" ADD VALUE IF NOT EXISTS 'PENDING_CONFIGURATION';
+ALTER TYPE "VerificationStatus" ADD VALUE IF NOT EXISTS 'TEMPORARILY_UNAVAILABLE';
+ALTER TYPE "VerificationStatus" ADD VALUE IF NOT EXISTS 'UPLOADED';
+ALTER TYPE "VerificationStatus" ADD VALUE IF NOT EXISTS 'PENDING_ISSUER_VERIFICATION';
+ALTER TYPE "VerificationStatus" ADD VALUE IF NOT EXISTS 'DOCUMENT_TYPE_MISMATCH';
+ALTER TYPE "VerificationStatus" ADD VALUE IF NOT EXISTS 'DOCUMENT_REJECTED';

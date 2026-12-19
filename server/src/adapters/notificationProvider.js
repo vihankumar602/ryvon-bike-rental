@@ -144,6 +144,16 @@ function isChannelConfigured(channel) {
   if (channel === 'EMAIL' && provider === 'resend' && Boolean(config.resendApiKey && config.emailFrom)) {
     return true;
   }
+  if (channel === 'SMS' && provider === 'msg91' && Boolean(config.msg91AuthKey && config.msg91TemplateId)) {
+    return true;
+  }
+  if (
+    channel === 'SMS' &&
+    provider === 'twilio' &&
+    Boolean(config.twilioAccountSid && config.twilioAuthToken && config.twilioVerifyServiceSid)
+  ) {
+    return true;
+  }
   return false;
 }
 

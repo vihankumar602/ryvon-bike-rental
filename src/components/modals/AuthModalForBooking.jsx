@@ -24,7 +24,12 @@ export default function AuthModalForBooking({ email: defaultEmail, name, phone, 
       if (!res.success) {
         if (password.length >= 8) {
           // Attempt register
-          res = await register(name || email.split('@')[0], email, password, phone);
+          res = await register({
+            name: name || email.split('@')[0],
+            email,
+            password,
+            phone: phone && /^[+0-9 ()-]{7,20}$/.test(phone.trim()) ? phone.trim() : undefined,
+          });
         }
       }
 

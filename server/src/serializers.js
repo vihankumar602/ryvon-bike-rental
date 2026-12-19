@@ -33,6 +33,8 @@ function serializeUser(u) {
     email: u.email,
     role: u.role || 'RIDER',
     phone: u.phone,
+    phoneCountryCode: u.phoneCountryCode || '+91',
+    phoneVerificationStatus: u.phoneVerificationStatus || (u.phoneVerified ? 'VERIFIED' : u.phone ? 'PENDING' : 'NOT_ADDED'),
     licenseNumber: u.licenseNumber,
     location: u.location || null,
     gender: u.gender || null,

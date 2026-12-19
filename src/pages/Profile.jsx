@@ -10,6 +10,11 @@ import RiderPreferencesPanel from '../components/profile/RiderPreferencesPanel';
 import RideInsightsPanel from '../components/profile/RideInsightsPanel';
 import AccountSecurityPanel from '../components/profile/AccountSecurityPanel';
 import { useAuth } from '../context/AuthContext';
+import {
+  extractIndianLocalNumber,
+  sanitizeIndianMobileInput,
+  validateIndianMobile,
+} from '../utils/phoneValidation';
 import { useToast } from '../context/ToastContext';
 import { useBookings } from '../context/BookingContext';
 import api from '../utils/api';
@@ -216,9 +221,24 @@ export default function Profile() {
     setProfileSaveError('');
     setSavingProfile(true);
     try {
+      const trimmedPhone = String(editForm.phone || '').trim();
+      let normalizedPhone = null;
+      if (trimmedPhone) {
+        const localPhone = trimmedPhone.startsWith('+91')
+          ? extractIndianLocalNumber(trimmedPhone)
+          : trimmedPhone;
+        const phoneCheck = validateIndianMobile(localPhone);
+        if (!phoneCheck.valid) {
+          setProfileSaveError(phoneCheck.error);
+          setSavingProfile(false);
+          return;
+        }
+        normalizedPhone = phoneCheck.formatted;
+      }
+
       const payload = {
         name: editForm.name.trim(),
-        phone: editForm.phone.trim() ? editForm.phone.trim() : null,
+        phone: normalizedPhone,
         licenseNumber: editForm.licenseNumber.trim() ? editForm.licenseNumber.trim() : null,
         location: editForm.location.trim() ? editForm.location.trim() : null,
         gender: editForm.gender || null,
@@ -452,6 +472,7 @@ export default function Profile() {
                   setShowEmergencyModal(true);
                 }}
                 onNavigateTab={setActiveTab}
+                onPhoneUpdated={refreshMe}
               />
             )}
 
@@ -560,14 +581,20 @@ export default function Profile() {
                   </div>
 
                   <div className="profile-modal-field">
-                    <label className="profile-modal-label">Phone Number</label>
-                    <input
-                      type="tel"
-                      className="profile-modal-input"
-                      value={editForm.phone}
-                      onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
-                      placeholder="+91 98765 43210"
-                    />
+                    <label className="profile-modal-label">Phone Number (+91)</label>
+                    <div className="pi-phone-input-group">
+                      <span className="pi-phone-prefix">+91</span>
+                      <input
+                        type="tel"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        maxLength={10}
+                        className="profile-modal-input pi-phone-modal-input"
+                        value={extractIndianLocalNumber(editForm.phone)}
+                        onChange={(e) => setEditForm({ ...editForm, phone: sanitizeIndianMobileInput(e.target.value) })}
+                        placeholder="9876543210"
+                      />
+                    </div>
                   </div>
 
                   <div className="profile-modal-field">

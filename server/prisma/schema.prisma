@@ -32,10 +32,30 @@ enum VerificationKind {
 
 enum VerificationStatus {
   NOT_STARTED
+  NOT_UPLOADED
+  UPLOADED
+  DOCUMENT_UPLOADED
+  PROCESSING
+  DOCUMENT_RECOGNIZED
+  AUTHENTICITY_PENDING
   CONSENT_REQUIRED
   PENDING_PROVIDER
+  PENDING_ISSUER_VERIFICATION
+  PENDING_MANUAL_REVIEW
+  MANUAL_REVIEW_REQUIRED
+  PENDING_CONFIGURATION
+  TEMPORARILY_UNAVAILABLE
+  VERIFICATION_UNAVAILABLE
   NEEDS_MANUAL_REVIEW
   RESUBMISSION_REQUIRED
+  DOCUMENT_TYPE_MISMATCH
+  INVALID_DOCUMENT_TYPE
+  INVALID_DOCUMENT
+  DOCUMENT_REJECTED
+  NEEDS_REVIEW
+  UNVERIFIED
+  VERIFICATION_FAILED
+  SUBMITTED_FOR_REVIEW
   VERIFIED
   REJECTED
   EXPIRED
@@ -126,6 +146,14 @@ enum TicketStatus {
   CLOSED
 }
 
+enum PhoneVerificationStatus {
+  NOT_ADDED
+  PENDING
+  VERIFIED
+  FAILED
+  EXPIRED
+}
+
 model User {
   id                 String                      @id @default(uuid()) @db.Uuid
   name               String
@@ -133,8 +161,11 @@ model User {
   passwordHash       String?
   googleId           String?                     @unique
   role               UserRole                    @default(RIDER)
-  phone              String?
-  licenseNumber      String?
+  phone                   String?
+  phoneCountryCode        String                      @default("+91")
+  phoneVerificationStatus PhoneVerificationStatus     @default(NOT_ADDED)
+  phoneProviderRef        String?
+  licenseNumber           String?
   location           String?
   gender             String?
   emergencyName      String?
@@ -155,10 +186,14 @@ model User {
   bookings           Booking[]
   sessions           UserSession[]
   authTokens         AuthToken[]
-  verifications      RiderVerification[]         @relation("RiderVerifications")
-  reviewedChecks     RiderVerification[]         @relation("ReviewerVerifications")
-  documents          VerificationDocument[]
-  agreements         RentalAgreementAcceptance[]
+  verifications           RiderVerification[]         @relation("RiderVerifications")
+  reviewedChecks          RiderVerification[]         @relation("ReviewerVerifications")
+  documents               VerificationDocument[]
+  submissions             VerificationSubmission[]    @relation("RiderSubmissions")
+  verificationTxns        VerificationTransaction[]
+  digilockerSessions      DigilockerSession[]
+  phoneVerifications      PhoneVerification[]
+  agreements              RentalAgreementAcceptance[]
   paymentTxns        PaymentTransaction[]
   notifications      NotificationOutbox[]
   ticketsCreated     SupportTicket[]             @relation("TicketCreator")
@@ -231,9 +266,10 @@ model RiderVerification {
   inPersonVerifiedBy    String?                @db.Uuid
   createdAt             DateTime               @default(now())
   updatedAt             DateTime               @updatedAt
-  user                  User                   @relation("RiderVerifications", fields: [userId], references: [id], onDelete: Cascade)
-  reviewer              User?                  @relation("ReviewerVerifications", fields: [reviewerId], references: [id], onDelete: SetNull)
+  user                  User                      @relation("RiderVerifications", fields: [userId], references: [id], onDelete: Cascade)
+  reviewer              User?                     @relation("ReviewerVerifications", fields: [reviewerId], references: [id], onDelete: SetNull)
   documents             VerificationDocument[]
+  transactions          VerificationTransaction[]
 
   @@unique([userId, kind])
   @@index([status, kind])
@@ -241,25 +277,148 @@ model RiderVerification {
 }
 
 model VerificationDocument {
-  id                String             @id @default(uuid()) @db.Uuid
-  userId            String             @db.Uuid
-  verificationId    String?            @db.Uuid
-  documentKind      String
-  storageKey        String             @unique
-  originalName      String
-  mimeType          String
-  sizeBytes         Int
-  sha256            String
-  malwareScanStatus DocumentScanStatus @default(PENDING)
-  metadataStripped  Boolean            @default(false)
-  retentionUntil    DateTime
-  deletedAt         DateTime?
-  createdAt         DateTime           @default(now())
-  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  verification      RiderVerification? @relation(fields: [verificationId], references: [id], onDelete: SetNull)
+  id                      String                    @id @default(uuid()) @db.Uuid
+  userId                  String                    @db.Uuid
+  verificationId          String?                   @db.Uuid
+  documentKind            String
+  storageKey              String                    @unique
+  originalName            String
+  mimeType                String
+  sizeBytes               Int
+  sha256                  String
+  malwareScanStatus       DocumentScanStatus        @default(PENDING)
+  metadataStripped        Boolean                   @default(false)
+  verificationStatus         VerificationStatus        @default(DOCUMENT_UPLOADED)
+  expectedDocumentType       String?
+  detectedDocumentType       String?
+  documentStatus             String?
+  classificationStatus       String?
+  authenticityStatus         String?
+  classificationConfidence   Float?
+  classificationEvidence     Json?
+  maskedDocumentReference    String?
+  isSandboxSimulation        Boolean                   @default(false)
+  verificationMethod         String?
+  issuerAuthenticationStatus String?
+  issuingAuthority           String?
+  inspectionStatus           String?
+  verificationTimestamp      DateTime?
+  submissionId               String?                   @db.Uuid
+  provider                   String?
+  providerReference       String?
+  verifiedAt              DateTime?
+  expiryDate              DateTime?                 @db.Date
+  rejectionReason         String?
+  extractedIdentityMasked Json?
+  retentionUntil          DateTime
+  deletedAt               DateTime?
+  createdAt               DateTime                  @default(now())
+  user                    User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  verification            RiderVerification?        @relation(fields: [verificationId], references: [id], onDelete: SetNull)
+  submission              VerificationSubmission?   @relation(fields: [submissionId], references: [id], onDelete: SetNull)
+  transactions            VerificationTransaction[]
 
   @@index([userId, deletedAt])
+  @@index([userId, documentKind, verificationStatus])
+  @@index([submissionId])
   @@map("verification_documents")
+}
+
+model VerificationSubmission {
+  id                   String                 @id @default(uuid()) @db.Uuid
+  userId               String                 @db.Uuid
+  submissionReference  String                 @unique
+  riderResidency       RiderResidency         @default(INDIAN)
+  status               VerificationStatus     @default(SUBMITTED_FOR_REVIEW)
+  drivingLicenceDocId  String?                @db.Uuid
+  identityDocId        String?                @db.Uuid
+  drivingLicenceStatus VerificationStatus
+  identityStatus       VerificationStatus
+  consentVersion       String
+  consentPurpose       String?
+  submittedAt          DateTime               @default(now())
+  invalidatedAt        DateTime?
+  invalidationReason   String?
+  reviewedAt           DateTime?
+  reviewerId           String?                @db.Uuid
+  reviewerNotes        String?
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+  user                 User                   @relation("RiderSubmissions", fields: [userId], references: [id], onDelete: Cascade)
+  documents            VerificationDocument[]
+
+  @@index([userId, status])
+  @@map("verification_submissions")
+}
+
+model VerificationTransaction {
+  id                   String                @id @default(uuid()) @db.Uuid
+  userId               String                @db.Uuid
+  userDocumentId       String?               @db.Uuid
+  verificationId       String?               @db.Uuid
+  documentType         String
+  provider             String
+  transactionReference String                @unique
+  status               VerificationStatus
+  consentVersion       String?
+  consentRecordedAt    DateTime?
+  initiatedAt          DateTime              @default(now())
+  completedAt          DateTime?
+  errorCode            String?
+  errorMessage         String?
+  metadata             Json?
+  user                 User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userDocument         VerificationDocument? @relation(fields: [userDocumentId], references: [id], onDelete: SetNull)
+  verification         RiderVerification?    @relation(fields: [verificationId], references: [id], onDelete: SetNull)
+
+  @@index([userId, initiatedAt])
+  @@index([userDocumentId, status])
+  @@index([verificationId, initiatedAt])
+  @@map("verification_transactions")
+}
+
+model DigilockerSession {
+  id                    String    @id @default(uuid()) @db.Uuid
+  userId                String    @db.Uuid
+  stateHash             String    @unique
+  codeVerifierEncrypted String
+  accessTokenEncrypted  String?
+  refreshTokenEncrypted String?
+  digilockerId          String?
+  tokenExpiresAt        DateTime?
+  scope                 String?
+  status                String    @default("PENDING")
+  createdAt             DateTime  @default(now())
+  consumedAt            DateTime?
+  revokedAt             DateTime?
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status, createdAt])
+  @@map("digilocker_sessions")
+}
+
+model PhoneVerification {
+  id                String                  @id @default(uuid()) @db.Uuid
+  userId            String                  @db.Uuid
+  phone             String
+  countryCode       String                  @default("+91")
+  status            PhoneVerificationStatus @default(PENDING)
+  provider          String
+  providerReference String?
+  otpHash           String?
+  attempts          Int                     @default(0)
+  maxAttempts       Int                     @default(5)
+  resendAvailableAt DateTime
+  expiresAt         DateTime
+  verifiedAt        DateTime?
+  failureReason     String?
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+  user              User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status, createdAt])
+  @@index([phone, status])
+  @@map("phone_verifications")
 }
 
 model Bike {

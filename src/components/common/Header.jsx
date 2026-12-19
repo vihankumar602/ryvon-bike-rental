@@ -368,6 +368,25 @@ export default function Header() {
             </label>
           </div>
 
+          {/* 3.5 Mobile Homepage Back Action (hidden on desktop and other pages via CSS) */}
+          <button
+            className="icon-btn home-mobile-back-btn"
+            type="button"
+            aria-label="Go back"
+            title="Back"
+            onClick={() => {
+              if (window.history.length > 1) {
+                navigate(-1);
+              } else {
+                navigate('/bikes');
+              }
+            }}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
+          </button>
+
           {/* 4. Command Palette Search (Ctrl+K) */}
           <button
             className="icon-btn cmdk-open-btn"

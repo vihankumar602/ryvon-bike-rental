@@ -37,7 +37,10 @@ router.get('/ready', async (_req, res) => {
         : config.paymentProvider === 'sandbox' && !config.isProd
           ? 'sandbox'
           : 'unconfigured',
-    kycDl: config.kycProvider || 'none',
+    kycDl: config.dlProvider || config.kycProvider || 'none',
+    aadhaarProvider: config.aadhaarProvider || 'unconfigured',
+    passportProvider: config.passportProvider || 'unconfigured',
+    digilockerConfigured: Boolean(config.digilockerClientId && config.digilockerClientSecret && config.digilockerRedirectUri),
     aadhaarOvse: Boolean(config.aadhaarOvseEnabled),
     email: config.emailProvider || 'none',
     sms: config.smsProvider || 'none',

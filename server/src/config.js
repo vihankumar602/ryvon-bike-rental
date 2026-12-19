@@ -33,10 +33,42 @@ const schema = z.object({
   SANDBOX_MODE: z.enum(['true', 'false']).default('false'),
 
   // Provider configuration (leave empty to fail closed / disable provider in production)
-  KYC_PROVIDER: z.enum(['unconfigured', 'sandbox', 'karza', 'signzy', 'digilocker']).default('unconfigured'),
+  KYC_PROVIDER: z.enum(['unconfigured', 'sandbox', 'karza', 'signzy', 'digilocker', 'apisetu']).default('unconfigured'),
   KYC_PROVIDER_API_KEY: z.string().default(''),
   KYC_PROVIDER_BASE_URL: z.string().default(''),
   AADHAAR_OVSE_ENABLED: z.enum(['true', 'false']).default('false'),
+
+  AADHAAR_PROVIDER: z.enum(['unconfigured', 'sandbox', 'uidai_offline', 'uidai_aua', 'digilocker']).default('unconfigured'),
+  AADHAAR_API_BASE_URL: z.string().default(''),
+  AADHAAR_CLIENT_ID: z.string().default(''),
+  AADHAAR_CLIENT_SECRET: z.string().default(''),
+  UIDAI_OFFLINE_CERT_PEM: z.string().default(''),
+  UIDAI_PDF_CA_PEM: z.string().default(''),
+
+  DL_PROVIDER: z.enum(['', 'unconfigured', 'sandbox', 'karza', 'signzy', 'apisetu', 'digilocker']).default(''),
+  DL_VERIFICATION_PROVIDER: z.enum(['', 'unconfigured', 'sandbox', 'karza', 'signzy', 'apisetu', 'digilocker']).default(''),
+  DL_API_BASE_URL: z.string().default(''),
+  DL_API_KEY: z.string().default(''),
+  DL_VERIFICATION_API_KEY: z.string().default(''),
+  DL_CLIENT_ID: z.string().default(''),
+  DL_CLIENT_SECRET: z.string().default(''),
+  DL_QR_PUBLIC_KEY_PEM: z.string().default(''),
+
+  PASSPORT_PROVIDER: z.enum(['unconfigured', 'sandbox', 'karza', 'signzy', 'digilocker']).default('unconfigured'),
+  PASSPORT_VERIFICATION_PROVIDER: z.enum(['', 'unconfigured', 'sandbox', 'karza', 'signzy', 'digilocker']).default(''),
+  PASSPORT_API_BASE_URL: z.string().default(''),
+  PASSPORT_API_KEY: z.string().default(''),
+  PASSPORT_VERIFICATION_API_KEY: z.string().default(''),
+
+  DIGILOCKER_CLIENT_ID: z.string().default(''),
+  DIGILOCKER_CLIENT_SECRET: z.string().default(''),
+  DIGILOCKER_REDIRECT_URI: z.string().default(''),
+  DIGILOCKER_BASE_URL: z.string().default('https://digilocker.meripehchaan.gov.in'),
+  DIGILOCKER_SCOPE: z.string().default(''),
+  DIGILOCKER_CA_PEM: z.string().default(''),
+  KYC_ENCRYPTION_KEY: z.string().default(''),
+  OCR_PROVIDER: z.enum(['tesseract', 'google_vision']).default('tesseract'),
+  GOOGLE_VISION_API_KEY: z.string().default(''),
 
   PAYMENT_PROVIDER: z.enum(['unconfigured', 'sandbox', 'razorpay', 'stripe']).default('unconfigured'),
   RAZORPAY_KEY_ID: z.string().default(''),
@@ -51,6 +83,12 @@ const schema = z.object({
   SMS_PROVIDER: z.enum(['unconfigured', 'sandbox', 'msg91', 'twilio']).default('unconfigured'),
   SMS_API_KEY: z.string().default(''),
   SMS_SENDER_ID: z.string().default(''),
+  MSG91_AUTH_KEY: z.string().default(''),
+  MSG91_TEMPLATE_ID: z.string().default(''),
+  MSG91_SENDER_ID: z.string().default(''),
+  TWILIO_ACCOUNT_SID: z.string().default(''),
+  TWILIO_AUTH_TOKEN: z.string().default(''),
+  TWILIO_VERIFY_SERVICE_SID: z.string().default(''),
 
   STORAGE_PROVIDER: z.enum(['unconfigured', 'local_private', 's3']).default('unconfigured'),
   STORAGE_BUCKET: z.string().default(''),
@@ -85,8 +123,20 @@ const env = parsed.data;
 const isProd = env.NODE_ENV === 'production';
 
 // Safety invariant: production must NEVER silently fall back to sandbox/mock verification or payment.
-if (isProd && (env.SANDBOX_MODE === 'true' || env.KYC_PROVIDER === 'sandbox' || env.PAYMENT_PROVIDER === 'sandbox')) {
-  console.error('Refusing startup: SANDBOX_MODE or sandbox providers cannot be enabled when NODE_ENV=production.');
+if (
+  isProd &&
+  (env.SANDBOX_MODE === 'true' ||
+    env.KYC_PROVIDER === 'sandbox' ||
+    env.AADHAAR_PROVIDER === 'sandbox' ||
+    env.DL_PROVIDER === 'sandbox' ||
+    env.DL_VERIFICATION_PROVIDER === 'sandbox' ||
+    env.PASSPORT_PROVIDER === 'sandbox' ||
+    env.PASSPORT_VERIFICATION_PROVIDER === 'sandbox' ||
+    env.SMS_PROVIDER === 'sandbox' ||
+    env.PAYMENT_PROVIDER === 'sandbox' ||
+    /(?:localhost|127\.0\.0\.1|preproduction\.|testapi\.|sandbox\.)/i.test(env.DL_API_BASE_URL || ''))
+) {
+  console.error('Refusing startup: SANDBOX_MODE, sandbox providers, or UAT/sandbox DL URLs cannot be enabled when NODE_ENV=production.');
   process.exit(1);
 }
 
@@ -114,6 +164,34 @@ module.exports = {
   kycBaseUrl: env.KYC_PROVIDER_BASE_URL,
   aadhaarOvseEnabled: env.AADHAAR_OVSE_ENABLED === 'true',
 
+  aadhaarProvider: env.AADHAAR_PROVIDER,
+  aadhaarBaseUrl: env.AADHAAR_API_BASE_URL,
+  aadhaarClientId: env.AADHAAR_CLIENT_ID,
+  aadhaarClientSecret: env.AADHAAR_CLIENT_SECRET,
+  uidaiOfflineCertPem: env.UIDAI_OFFLINE_CERT_PEM,
+  uidaiPdfCaPem: env.UIDAI_PDF_CA_PEM,
+
+  dlProvider: env.DL_VERIFICATION_PROVIDER || env.DL_PROVIDER || env.KYC_PROVIDER,
+  dlBaseUrl: env.DL_API_BASE_URL || env.KYC_PROVIDER_BASE_URL,
+  dlApiKey: env.DL_VERIFICATION_API_KEY || env.DL_API_KEY || env.KYC_PROVIDER_API_KEY,
+  dlClientId: env.DL_CLIENT_ID,
+  dlClientSecret: env.DL_CLIENT_SECRET,
+  dlQrPublicKeyPem: env.DL_QR_PUBLIC_KEY_PEM,
+
+  passportProvider: env.PASSPORT_VERIFICATION_PROVIDER || env.PASSPORT_PROVIDER,
+  passportBaseUrl: env.PASSPORT_API_BASE_URL,
+  passportApiKey: env.PASSPORT_VERIFICATION_API_KEY || env.PASSPORT_API_KEY,
+
+  digilockerClientId: env.DIGILOCKER_CLIENT_ID,
+  digilockerClientSecret: env.DIGILOCKER_CLIENT_SECRET,
+  digilockerRedirectUri: env.DIGILOCKER_REDIRECT_URI,
+  digilockerBaseUrl: env.DIGILOCKER_BASE_URL,
+  digilockerScope: env.DIGILOCKER_SCOPE,
+  digilockerCaPem: env.DIGILOCKER_CA_PEM,
+  kycEncryptionKey: env.KYC_ENCRYPTION_KEY || env.MFA_ENCRYPTION_KEY || env.JWT_SECRET,
+  ocrProvider: env.OCR_PROVIDER,
+  googleVisionApiKey: env.GOOGLE_VISION_API_KEY,
+
   paymentProvider: env.PAYMENT_PROVIDER,
   razorpayKeyId: env.RAZORPAY_KEY_ID,
   razorpayKeySecret: env.RAZORPAY_KEY_SECRET,
@@ -127,6 +205,12 @@ module.exports = {
   smsProvider: env.SMS_PROVIDER,
   smsApiKey: env.SMS_API_KEY,
   smsSenderId: env.SMS_SENDER_ID,
+  msg91AuthKey: env.MSG91_AUTH_KEY || env.SMS_API_KEY,
+  msg91TemplateId: env.MSG91_TEMPLATE_ID,
+  msg91SenderId: env.MSG91_SENDER_ID || env.SMS_SENDER_ID,
+  twilioAccountSid: env.TWILIO_ACCOUNT_SID,
+  twilioAuthToken: env.TWILIO_AUTH_TOKEN,
+  twilioVerifyServiceSid: env.TWILIO_VERIFY_SERVICE_SID,
 
   storageProvider: env.STORAGE_PROVIDER,
   storageBucket: env.STORAGE_BUCKET,

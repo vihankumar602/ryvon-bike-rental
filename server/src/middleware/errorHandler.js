@@ -18,11 +18,28 @@ function isDatabaseConnectionError(err) {
   return /Can't reach database server|Connection terminated|closed the connection|connect ETIMEDOUT|connect ECONNREFUSED/i.test(msg);
 }
 
+function isDatabaseSchemaError(err) {
+  if (!err) return false;
+  const code = String(err.code || '');
+  return code === 'P2021' || code === 'P2022';
+}
+
 // eslint-disable-next-line no-unused-vars
 const errorHandler = (err, req, res, _next) => {
   const requestId = req.requestId || null;
   if (err instanceof AppError) {
-    return res.status(err.status).json({ error: { code: err.code, message: err.message, details: err.details } });
+    const payload = { error: { code: err.code, message: err.message, details: err.details } };
+    if (err.details && (err.details.expectedDocumentType || err.details.detectedDocumentType || err.details.status)) {
+      payload.success = false;
+      if (err.details.expectedDocumentType) payload.expectedDocumentType = err.details.expectedDocumentType;
+      if (err.details.detectedDocumentType) payload.detectedDocumentType = err.details.detectedDocumentType;
+      if (err.details.classificationConfidence !== undefined) payload.classificationConfidence = err.details.classificationConfidence;
+      if (err.details.classificationEvidence) payload.classificationEvidence = err.details.classificationEvidence;
+      if (err.details.classificationReason) payload.classificationReason = err.details.classificationReason;
+      if (err.details.status) payload.status = err.details.status;
+      payload.message = err.message;
+    }
+    return res.status(err.status).json(payload);
   }
   if (err && err.type === 'entity.parse.failed') {
     return res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'Request body is not valid JSON' } });
@@ -43,8 +60,22 @@ const errorHandler = (err, req, res, _next) => {
       },
     });
   }
+  if (isDatabaseSchemaError(err)) {
+    logger.error('database_schema_out_of_sync', {
+      requestId,
+      code: err.code,
+      message: err.message,
+    });
+    return res.status(503).json({
+      error: {
+        code: 'DATABASE_SCHEMA_OUT_OF_SYNC',
+        message: 'Database migrations are required before this action can complete.',
+      },
+    });
+  }
   logger.error('unhandled_error', {
     requestId,
+    code: err && err.code ? err.code : undefined,
     message: err && err.message ? err.message : 'Unknown error',
     name: err && err.name ? err.name : undefined,
     stack: process.env.NODE_ENV === 'production' ? undefined : err && err.stack,

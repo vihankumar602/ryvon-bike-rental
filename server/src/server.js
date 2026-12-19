@@ -22,6 +22,8 @@ async function main() {
   const server = app.listen(config.port, () => {
     console.log(`RYVON server listening on http://localhost:${config.port} (${config.env})`);
   });
+  server.requestTimeout = 180000;
+  server.headersTimeout = 65000;
 
   const shutdown = (signal) => {
     console.log(`${signal} received, shutting down...`);

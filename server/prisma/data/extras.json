@@ -33,5 +33,15 @@
     "id": "action-cam",
     "name": "4K Action Cam & Helmet Chin Mount",
     "pricePerDay": 299
+  },
+  {
+    "id": "knee-guards",
+    "name": "Knee & Elbow Guards",
+    "pricePerDay": 100
+  },
+  {
+    "id": "rain-cover",
+    "name": "Bike Rain Cover",
+    "pricePerDay": 80
   }
 ]

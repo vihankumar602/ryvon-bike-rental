@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { useModal } from '../../context/ModalContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useToast } from '../../context/ToastContext';
-import { useBookings } from '../../context/BookingContext';
 import { useAuth } from '../../context/AuthContext';
 import { bikes, getBikeImage } from '../../data/bikes';
 import { speakText, stopSpeech } from '../../utils/speech';
@@ -146,7 +145,6 @@ export default function BuildMyRideView({ isModal = false, onClose }) {
   const { user, isAuthenticated } = useAuth();
   const { money } = useCurrency();
   const { toast } = useToast();
-  const { addBooking } = useBookings();
   const navigate = useNavigate();
 
   const handleClose = onClose || closeModal;
@@ -341,6 +339,21 @@ export default function BuildMyRideView({ isModal = false, onClose }) {
 
   const handleInstantConfirm = () => {
     if (!selectedBike) return;
+    if (!dateValidation.isValid) {
+      toast(dateValidation.error || 'Please select valid rental dates.');
+      return;
+    }
+
+    const params = new URLSearchParams({
+      bike: selectedBike.id,
+      city: startCity,
+      start: pickupDate,
+      end: returnDate,
+      days: String(durationDays),
+      dest: destination,
+      step: '3'
+    });
+    const targetUrl = `/booking?${params.toString()}`;
 
     // STRICT AUTHENTICATION REQUIREMENT BEFORE BOOKING CONFIRMATION
     if (!isAuthenticated || !user) {
@@ -351,8 +364,10 @@ export default function BuildMyRideView({ isModal = false, onClose }) {
         pickupHub: startCity,
         timeslot: '09:00 AM',
         selectedExtras: [],
-        paymentMode: 'Instant UPI / Card',
-        destParam: destination
+        paymentMode: 'Instant UPI',
+        destParam: destination,
+        targetStep: 3,
+        redirectUrl: targetUrl
       };
       sessionStorage.setItem('ryvon-pending-booking', JSON.stringify(pendingBooking));
 
@@ -360,53 +375,15 @@ export default function BuildMyRideView({ isModal = false, onClose }) {
       openModal('authRequired', {
         title: 'Your Ride Awaits!',
         description: 'Please sign in or create your RYVON account to continue with your motorcycle booking and secure your ride.',
-        redirectUrl: `/booking?bike=${selectedBike.id}&city=${encodeURIComponent(startCity)}&start=${pickupDate}&end=${returnDate}&days=${durationDays}&dest=${encodeURIComponent(destination)}&step=3`,
+        redirectUrl: targetUrl,
         cancelText: 'Continue Exploring'
       });
       return;
     }
 
-    const ref = `RDS-2026-${Math.floor(100000 + Math.random() * 900000)}`;
-    const rentalTotal = selectedBike.price * durationDays;
-    const deposit = selectedBike.deposit || 3000;
-    const gst = Math.round(rentalTotal * 0.18);
-    const total = rentalTotal + gst + 149;
-
-    const newBooking = {
-      id: ref,
-      status: 'Upcoming',
-      bikeId: selectedBike.id,
-      bikeName: selectedBike.name,
-      bikeCategory: selectedBike.type,
-      bikeEngine: selectedBike.engine,
-      bikePower: selectedBike.power,
-      bikeImage: getBikeImage(selectedBike),
-      pickupCity: startCity,
-      destCity: destination,
-      source: 'Build My Ride AI',
-      startDate: pickupDate,
-      endDate: returnDate,
-      pickupTime: '09:00 AM',
-      duration: durationDays,
-      dailyRate: selectedBike.price,
-      rental: rentalTotal,
-      extras: [{ name: 'Certified ISI Rider Helmet', price: 0, icon: '🪖' }],
-      extrasTotal: 0,
-      discount: 0,
-      sanitization: 149,
-      gst,
-      total,
-      deposit,
-      paymentMode: 'Instant UPI / Card',
-      paymentStatus: 'Paid online',
-      bookingDate: today,
-      createdAt: new Date().toISOString()
-    };
-
-    addBooking(newBooking);
-    toast(`🎉 Neural Expedition Confirmed! Reference #${ref}`);
     if (isModal) handleClose();
-    navigate('/booking-history');
+    toast(`Proceeding to confirm ${selectedBike.name} for ${destination}...`);
+    navigate(targetUrl);
   };
 
   return (

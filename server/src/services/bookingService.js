@@ -1,6 +1,8 @@
 const crypto = require('crypto');
 const prisma = require('../db');
 const config = require('../config');
+const canonicalBikes = require('../../prisma/data/bikes.json');
+const canonicalExtras = require('../../prisma/data/extras.json');
 const { calculatePrice } = require('../utils/pricing');
 const { parseDateOnly, todayDate, diffDays } = require('../utils/dates');
 const {
@@ -13,6 +15,23 @@ const {
 } = require('../utils/errors');
 
 const ACTIVE_HOLD_STATUSES = ['PENDING_ELIGIBILITY', 'PENDING_PAYMENT'];
+const CANONICAL_BIKES_BY_ID = new Map(canonicalBikes.map((b) => [b.id, b]));
+const CANONICAL_EXTRAS_BY_ID = new Map(canonicalExtras.map((e) => [e.id, e]));
+
+const DEFAULT_TERMS_RECORD = {
+  version: 'v2026.1',
+  title: 'RYVON Motorcycle Rental Agreement & Safety Charter',
+  summary:
+    'Covers valid driving licence & eligibility verification, security deposit escrow terms, cancellation windows, fuel/odometer handover checklist, and traffic/damage responsibility.',
+  termsText: [
+    '1. Rider Eligibility: A verified government driving licence valid for the rented motorcycle class (and applicable IDP/supporting permit for foreign visitors) plus in-person original document verification at pickup are mandatory before vehicle release.',
+    '2. Booking Holds & Approval: Unpaid or unverified booking holds expire automatically after the hold window. Rentals are confirmed only after payment capture (when enabled) and operator clearance.',
+    '3. Security Deposit & Refunds: The refundable security deposit covers damage beyond normal wear, missing accessories, or traffic challans. Refunds are processed via the original payment provider after the return checklist is signed off; provider settlement timelines depend on your bank/provider.',
+    '4. Cancellation Policy: Free cancellation prior to pickup window subject to configured operator policy; no-shows or active rentals cannot be self-cancelled online.',
+    '5. Handover & Return Checklist: Both staff and rider record odometer, fuel level, accessories, and dated condition observations at pickup and return.',
+    '6. Safe Riding & Compliance: Helmets are mandatory. Off-road racing, sub-letting, and riding outside permitted corridors void coverage.',
+  ].join('\n\n'),
+};
 
 /** Validate the date range against business rules and return parsed dates + billable days. */
 function resolveRange(startStr, endStr) {
@@ -148,15 +167,44 @@ async function hasConflict(bikeId, start, end, pickupHub = null) {
 }
 
 async function loadBike(bikeId) {
-  const bike = await prisma.bike.findUnique({ where: { id: bikeId } });
+  let bike = await prisma.bike.findUnique({ where: { id: bikeId } });
+  if (!bike) {
+    const canonical = CANONICAL_BIKES_BY_ID.get(bikeId);
+    if (canonical && typeof prisma.bike.upsert === 'function') {
+      bike = await prisma.bike.upsert({
+        where: { id: canonical.id },
+        create: canonical,
+        update: {},
+      });
+    }
+  }
   if (!bike) throw notFound('Bike not found');
   return bike;
 }
 
 async function loadExtras(extraIds) {
   const ids = [...new Set(['helmet', ...extraIds])]; // the free certified helmet is always included
-  const found = await prisma.rentalExtra.findMany({ where: { id: { in: ids }, active: true } });
-  const foundIds = new Set(found.map((e) => e.id));
+  let found = await prisma.rentalExtra.findMany({ where: { id: { in: ids }, active: true } });
+  let foundIds = new Set(found.map((e) => e.id));
+
+  // Auto-sync any canonical extras missing from DB (e.g. newly added extras before re-seeding)
+  const missingCanonical = ids
+    .filter((id) => !foundIds.has(id) && CANONICAL_EXTRAS_BY_ID.has(id))
+    .map((id) => CANONICAL_EXTRAS_BY_ID.get(id));
+  if (missingCanonical.length > 0 && typeof prisma.rentalExtra.upsert === 'function') {
+    await Promise.all(
+      missingCanonical.map((e) =>
+        prisma.rentalExtra.upsert({
+          where: { id: e.id },
+          create: { ...e, active: true },
+          update: { name: e.name, pricePerDay: e.pricePerDay, active: true },
+        })
+      )
+    );
+    found = await prisma.rentalExtra.findMany({ where: { id: { in: ids }, active: true } });
+    foundIds = new Set(found.map((e) => e.id));
+  }
+
   const unknown = extraIds.filter((id) => !foundIds.has(id));
   if (unknown.length) throw badRequest(`Unknown extras: ${unknown.join(', ')}`);
   return found;
@@ -171,14 +219,27 @@ function priceOrThrow(args) {
   }
 }
 
+async function ensureDefaultTerms() {
+  if (!prisma.rentalAgreementVersion || typeof prisma.rentalAgreementVersion.upsert !== 'function') {
+    return null;
+  }
+  const termsHash = crypto.createHash('sha256').update(DEFAULT_TERMS_RECORD.termsText).digest('hex');
+  return prisma.rentalAgreementVersion.upsert({
+    where: { version: DEFAULT_TERMS_RECORD.version },
+    create: { ...DEFAULT_TERMS_RECORD, termsHash, active: true },
+    update: { ...DEFAULT_TERMS_RECORD, termsHash, active: true },
+  });
+}
+
 async function getCurrentTerms() {
   if (!prisma.rentalAgreementVersion || typeof prisma.rentalAgreementVersion.findFirst !== 'function') {
     return null;
   }
-  return prisma.rentalAgreementVersion.findFirst({
+  const current = await prisma.rentalAgreementVersion.findFirst({
     where: { active: true },
     orderBy: { effectiveFrom: 'desc' },
   });
+  return current || ensureDefaultTerms();
 }
 
 /** Price + availability preview. Nothing is written. */
@@ -235,6 +296,9 @@ async function createBooking(user, input, reqMeta = {}) {
       activeAgreement = input.agreementVersion
         ? await prisma.rentalAgreementVersion.findUnique({ where: { version: input.agreementVersion } })
         : await prisma.rentalAgreementVersion.findFirst({ where: { active: true }, orderBy: { effectiveFrom: 'desc' } });
+      if (!activeAgreement && (!input.agreementVersion || input.agreementVersion === DEFAULT_TERMS_RECORD.version)) {
+        activeAgreement = await ensureDefaultTerms();
+      }
       if (!activeAgreement || !activeAgreement.active) {
         throw badRequest('The selected rental agreement version is no longer active. Please refresh and review current terms.');
       }

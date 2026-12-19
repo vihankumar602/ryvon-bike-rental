@@ -51,8 +51,8 @@ export default function BikeCard({ bike, index = 0 }) {
         bikeId: bike.id,
         bikeName: bike.name,
         bikeImage: imgSrc,
-        pickupCity: 'Bengaluru',
-        pickupHub: 'Bengaluru',
+        pickupCity: 'Indiranagar Hub, Bengaluru',
+        pickupHub: 'Indiranagar Hub, Bengaluru',
         redirectUrl: targetUrl
       };
       sessionStorage.setItem('ryvon-pending-booking', JSON.stringify(pendingBooking));

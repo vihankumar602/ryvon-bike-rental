@@ -15,7 +15,7 @@
     "migrate:dev": "prisma migrate dev",
     "migrate:deploy": "prisma migrate deploy",
     "seed": "node prisma/seed.js",
-    "test": "node --test --test-concurrency=1 tests/unit.test.js tests/security_and_workflows.test.js tests/auth.test.js tests/api.test.js",
+    "test": "node --test --test-concurrency=1 tests/unit.test.js tests/security_and_workflows.test.js tests/kyc_verification.test.js tests/document_inspection.test.js tests/driving_licence_verification.test.js tests/dl_three_methods.test.js tests/universal_verification.test.js tests/phone_otp.test.js tests/auth.test.js tests/api.test.js",
     "test:e2e": "node scripts/e2e-user-journey.js",
     "extract-data": "node scripts/extract-frontend-data.js"
   },
@@ -25,17 +25,25 @@
   "dependencies": {
     "@prisma/adapter-pg": "^6.19.0",
     "@prisma/client": "^6.19.0",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@zxing/library": "^0.23.0",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.21.2",
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
+    "jpeg-js": "^0.4.4",
     "jsonwebtoken": "^9.0.2",
+    "jsqr": "^1.4.0",
+    "pngjs": "^7.0.0",
+    "sharp": "^0.35.6",
+    "tesseract.js": "^7.0.0",
     "zod": "^3.23.8"
   },
   "devDependencies": {
     "prisma": "^6.19.0",
+    "qrcode": "^1.5.4",
     "supertest": "^7.0.0"
   }
 }

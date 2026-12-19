@@ -2,8 +2,19 @@ import React from 'react';
 
 export default function IdentityTypeSelector({ identityType, onSelectIdentity }) {
   return (
-    <div className="doc-section-block">
-      <h3 className="doc-section-heading">Select Your Identity Type</h3>
+    <section className="doc-section-card doc-identity-section" aria-label="Select Your Identity Type">
+      <div className="doc-section-card-head">
+        <span className="doc-section-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="2" y="4" width="20" height="16" rx="2.5" />
+            <circle cx="8" cy="11" r="2.2" />
+            <path d="M5.2 16c.6-1.4 1.8-2.2 2.8-2.2s2.2.8 2.8 2.2" />
+            <line x1="14" y1="9.5" x2="19" y2="9.5" />
+            <line x1="14" y1="13" x2="18.5" y2="13" />
+          </svg>
+        </span>
+        <h3 className="doc-section-heading" style={{ margin: 0 }}>Select Your Identity Type</h3>
+      </div>
       <div className="doc-identity-row">
         <button
           type="button"
@@ -62,6 +73,6 @@ export default function IdentityTypeSelector({ identityType, onSelectIdentity })
           </span>
         </button>
       </div>
-    </div>
+    </section>
   );
 }

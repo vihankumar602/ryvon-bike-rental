@@ -3,7 +3,78 @@ const fs = require('fs');
 const path = require('path');
 const config = require('../config');
 
-const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'application/pdf']);
+const VAULT_ENC_MAGIC = Buffer.from('RYVON_ENC_V1:');
+
+function getVaultCipherKey() {
+  const secret = config.kycEncryptionKey || config.jwtSecret || 'ryvon-dev-fallback-vault-key';
+  return crypto.createHash('sha256').update(String(secret)).digest();
+}
+
+function encryptVaultBytes(plainBuf) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getVaultCipherKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(plainBuf), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([VAULT_ENC_MAGIC, iv, tag, encrypted]);
+}
+
+function decryptVaultBytes(storedBuf) {
+  if (!Buffer.isBuffer(storedBuf)) return null;
+  if (!storedBuf.subarray(0, VAULT_ENC_MAGIC.length).equals(VAULT_ENC_MAGIC)) {
+    // Legacy unencrypted file compatibility
+    return storedBuf;
+  }
+  const offset = VAULT_ENC_MAGIC.length;
+  if (storedBuf.length < offset + 28) {
+    throw new Error('Encrypted vault object is truncated');
+  }
+  const iv = storedBuf.subarray(offset, offset + 12);
+  const tag = storedBuf.subarray(offset + 12, offset + 28);
+  const ciphertext = storedBuf.subarray(offset + 28);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', getVaultCipherKey(), iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+}
+
+function getCandidateLocalVaultRoots() {
+  const roots = [
+    path.resolve(config.localVaultDir),
+    path.resolve(__dirname, '..', '..', '..', '.private_vault'),
+    path.resolve(__dirname, '..', '..', '.private_vault'),
+  ];
+  return Array.from(new Set(roots));
+}
+
+function readLocalVaultBytes(storageKey) {
+  if (!storageKey || typeof storageKey !== 'string') return null;
+  for (const root of getCandidateLocalVaultRoots()) {
+    const targetPath = path.resolve(root, storageKey);
+    const rootPrefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
+    if (!targetPath.startsWith(rootPrefix)) continue;
+    if (!fs.existsSync(targetPath)) continue;
+    const diskBuf = fs.readFileSync(targetPath);
+    return decryptVaultBytes(diskBuf);
+  }
+  return null;
+}
+
+async function readDocumentBytes(storageKey) {
+  const availability = getStorageAvailability();
+  if (availability.provider === 'local_private') {
+    return readLocalVaultBytes(storageKey);
+  }
+  if (availability.provider === 's3') {
+    const getUrl = createS3PresignedUrl({ method: 'GET', key: storageKey, expiresSeconds: 120 });
+    if (!getUrl) return null;
+    const res = await fetch(getUrl, { method: 'GET' });
+    if (!res.ok) return null;
+    const arr = await res.arrayBuffer();
+    return Buffer.from(arr);
+  }
+  return null;
+}
+
+const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
 const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024; // 5 MB
 
 function detectMagicMime(buffer) {
@@ -22,6 +93,14 @@ function detectMagicMime(buffer) {
     buffer[7] === 0x0a
   ) {
     return 'image/png';
+  }
+  // WEBP: RIFF....WEBP
+  if (
+    buffer.length >= 12 &&
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
   }
   // PDF: %PDF-
   if (buffer.subarray(0, 5).toString('ascii') === '%PDF-') return 'application/pdf';
@@ -78,6 +157,32 @@ function stripImageMetadata(buffer, mimeType) {
       if (type === 'IEND') break;
     }
     return { buffer: Buffer.concat(out), stripped };
+  }
+
+  if (mimeType === 'image/webp' && buffer.length >= 12) {
+    const chunks = [];
+    let pos = 12;
+    let stripped = false;
+    while (pos + 8 <= buffer.length) {
+      const fourcc = buffer.subarray(pos, pos + 4).toString('ascii');
+      const len = buffer.readUInt32LE(pos + 4);
+      const paddedLen = len + (len % 2);
+      const total = 8 + paddedLen;
+      if (pos + total > buffer.length) break;
+      if (fourcc === 'EXIF' || fourcc === 'XMP ') {
+        stripped = true;
+      } else {
+        chunks.push(buffer.subarray(pos, pos + total));
+      }
+      pos += total;
+    }
+    if (!stripped) return { buffer, stripped: false };
+    const body = Buffer.concat(chunks);
+    const hdr = Buffer.alloc(12);
+    hdr.write('RIFF', 0, 'ascii');
+    hdr.writeUInt32LE(4 + body.length, 4);
+    hdr.write('WEBP', 8, 'ascii');
+    return { buffer: Buffer.concat([hdr, body]), stripped: true };
   }
 
   return { buffer, stripped: false };
@@ -194,10 +299,12 @@ async function storeDocumentBytes({ storageKey, rawBuffer, declaredMime }) {
       throw new Error('Invalid storage key');
     }
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    fs.writeFileSync(targetPath, cleanedBuffer, { mode: 0o600 });
+    const atRestBytes = encryptVaultBytes(cleanedBuffer);
+    fs.writeFileSync(targetPath, atRestBytes, { mode: 0o600 });
     return {
       stored: true,
       provider: 'local_private',
+      encryptedAtRest: true,
       detectedMime,
       sizeBytes: cleanedBuffer.length,
       sha256,
@@ -252,4 +359,8 @@ module.exports = {
   getStorageAvailability,
   storeDocumentBytes,
   deleteDocumentBytes,
+  readLocalVaultBytes,
+  readDocumentBytes,
+  encryptVaultBytes,
+  decryptVaultBytes,
 };

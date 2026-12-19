@@ -86,8 +86,8 @@ export default function BikeDetails() {
         bikeImage: imgSrc,
         startDate,
         endDate,
-        pickupHub: cityParam || 'Bengaluru',
-        pickupCity: cityParam || 'Bengaluru',
+        pickupHub: cityParam || 'Indiranagar Hub, Bengaluru',
+        pickupCity: cityParam || 'Indiranagar Hub, Bengaluru',
         destParam: destParam || '',
         redirectUrl: targetUrl
       };

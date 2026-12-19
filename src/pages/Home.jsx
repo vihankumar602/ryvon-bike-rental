@@ -44,6 +44,7 @@ export default function Home() {
   const [city, setCity] = useState('Bengaluru');
   const [startDate, setStartDate] = useState(today);
   const [endDate, setEndDate] = useState(defaultReturn);
+  const [category, setCategory] = useState('All');
   const [vehicleClass, setVehicleClass] = useState('All');
 
   const dateValidation = useMemo(() => {
@@ -89,7 +90,13 @@ export default function Home() {
     if (city) params.set('city', city);
     if (startDate) params.set('start', startDate);
     if (endDate) params.set('end', endDate);
-    if (vehicleClass && vehicleClass !== 'All') params.set('type', vehicleClass);
+    const effectiveType =
+      vehicleClass && vehicleClass !== 'All'
+        ? vehicleClass
+        : category && category !== 'All'
+          ? category
+          : '';
+    if (effectiveType) params.set('type', effectiveType);
     navigate(`/bikes?${params.toString()}`);
   };
 
@@ -142,25 +149,49 @@ export default function Home() {
 
           <div className="quick-trip-chips">
             <button
-              className="trip-chip"
+              className="trip-chip trip-chip-weekend"
               type="button"
               onClick={() => openModal('weekendEscape')}
             >
-              <span className="chip-icon">🚀</span> I Have a Weekend
+              <span className="home-chip-desktop-content">
+                <span className="chip-icon">🚀</span> I Have a Weekend
+              </span>
+              <span className="home-chip-mobile-content" aria-hidden="true">
+                <svg className="home-chip-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#e11d48" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+                <span>I Have a Weekend</span>
+              </span>
             </button>
             <button
-              className="trip-chip"
+              className="trip-chip trip-chip-commute"
               type="button"
               onClick={() => navigate('/bikes?q=Activa')}
             >
-              <span className="chip-icon">🛵</span> Activa City Commute
+              <span className="home-chip-desktop-content">
+                <span className="chip-icon">🛵</span> Activa City Commute
+              </span>
+              <span className="home-chip-mobile-content" aria-hidden="true">
+                <svg className="home-chip-svg" width="12" height="12" viewBox="0 0 24 24" fill="#ec4899">
+                  <path d="M3 18L9.5 7.5L14 14L17 10L21 18H3Z" />
+                </svg>
+                <span>Active City Commute</span>
+              </span>
             </button>
             <button
-              className="trip-chip"
+              className="trip-chip trip-chip-ladakh"
               type="button"
               onClick={() => navigate('/destinations?dest=ladakh', { state: { cardImg: '/assets/images/destinations/card-ladakh-pass.jpg' } })}
             >
-              <span className="chip-icon">🏔️</span> Leh Ladakh
+              <span className="home-chip-desktop-content">
+                <span className="chip-icon">🏔️</span> Leh Ladakh
+              </span>
+              <span className="home-chip-mobile-content" aria-hidden="true">
+                <svg className="home-chip-svg" width="12" height="12" viewBox="0 0 24 24" fill="#4ade80">
+                  <path d="M3 18L9.5 7.5L14 14L17 10L21 18H3Z" />
+                </svg>
+                <span>Leh Ladakh</span>
+              </span>
             </button>
             <button
               className="trip-chip"
@@ -261,12 +292,26 @@ export default function Home() {
                   />
                 </div>
               </div>
+              <div className="field home-mobile-category-field">
+                <label htmlFor="category">CATEGORY</label>
+                <div className="field-select-wrap">
+                  <select id="category" value={category} onChange={e => setCategory(e.target.value)}>
+                    <option value="All">All Categories</option>
+                    <option value="Adventure">Adventure Tourer</option>
+                    <option value="Touring">Touring</option>
+                    <option value="Cruiser">Cruiser</option>
+                    <option value="Sport">Sport</option>
+                    <option value="Roadster">Roadster</option>
+                    <option value="Scooter">Scooter</option>
+                  </select>
+                </div>
+              </div>
               <div className="field">
-                <label>VEHICLE CLASS</label>
+                <label htmlFor="type">VEHICLE CLASS</label>
                 <div className="field-select-wrap">
                   <span className="field-icon">⚡</span>
                   <select id="type" value={vehicleClass} onChange={e => setVehicleClass(e.target.value)}>
-                    <option value="All">All Categories</option>
+                    <option value="All">Any Class</option>
                     <option value="Touring">Touring</option>
                     <option value="Cruiser">Cruiser</option>
                     <option value="Adventure">Adventure</option>
@@ -285,10 +330,53 @@ export default function Home() {
                   cursor: dateValidation.isValid ? 'pointer' : 'not-allowed'
                 }}
               >
-                Find Available Rides →
+                <span className="home-btn-desktop-label">Find Available Rides →</span>
+                <span className="home-btn-mobile-label">Search Fleet →</span>
               </button>
             </form>
             <DateErrorNotice error={dateValidation.error} style={{ marginTop: '12px' }} />
+          </div>
+
+          <div className="home-mobile-features-bar" aria-label="RYVON guarantees">
+            <div className="home-mobile-feature-card">
+              <span className="home-mobile-feature-icon" aria-hidden="true">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="#3b82f6">
+                  <path d="M12 2L4 5.5v6.2c0 5.1 3.4 9.7 8 11.3 4.6-1.6 8-6.2 8-11.3V5.5L12 2z" />
+                </svg>
+              </span>
+              <span className="home-mobile-feature-label">ID Proof</span>
+            </div>
+            <div className="home-mobile-feature-card">
+              <span className="home-mobile-feature-icon" aria-hidden="true">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#e2e8f0" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M4 13v-1a8 8 0 0 1 16 0v1" />
+                  <rect x="2.5" y="12.5" width="3.5" height="6" rx="1.5" />
+                  <rect x="18" y="12.5" width="3.5" height="6" rx="1.5" />
+                  <path d="M18.5 18.5A3 3 0 0 1 15.5 21H12" />
+                </svg>
+              </span>
+              <span className="home-mobile-feature-label">24/7</span>
+            </div>
+            <div className="home-mobile-feature-card">
+              <span className="home-mobile-feature-icon" aria-hidden="true">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="#f59e0b">
+                  <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
+                  <circle cx="7" cy="7" r="1.6" fill="#0c111a" />
+                </svg>
+              </span>
+              <span className="home-mobile-feature-label">Transparent</span>
+            </div>
+            <div className="home-mobile-feature-card">
+              <span className="home-mobile-feature-icon" aria-hidden="true">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                  <path d="M5 20V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v15" fill="#ef4444" />
+                  <rect x="7" y="5.5" width="6" height="4.5" rx="0.8" fill="#0c111a" />
+                  <path d="M15 9l2.5 2.5a1.5 1.5 0 0 1 .4 1v4.5a1.5 1.5 0 0 0 3 0v-6.5l-2.5-2.5" stroke="#ef4444" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                  <line x1="3.5" y1="20.5" x2="16.5" y2="20.5" stroke="#ef4444" strokeWidth="2" strokeLinecap="round" />
+                </svg>
+              </span>
+              <span className="home-mobile-feature-label">Fuel</span>
+            </div>
           </div>
         </div>
       </section>
