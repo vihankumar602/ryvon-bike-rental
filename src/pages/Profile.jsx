@@ -79,6 +79,15 @@ export default function Profile() {
   const [capabilities, setCapabilities] = useState({ smsConfigured: false, emailConfigured: false });
 
   useEffect(() => {
+    document.body.setAttribute('data-page', 'profile');
+    return () => {
+      if (document.body.getAttribute('data-page') === 'profile') {
+        document.body.removeAttribute('data-page');
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     const requestedTab = searchParams.get('tab');
     if (requestedTab && SIDEBAR_ITEMS.some((t) => t.id === requestedTab)) {
       setActiveTab(requestedTab);

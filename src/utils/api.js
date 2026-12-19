@@ -77,7 +77,7 @@ export const api = {
     }
 
     const isVerificationWrite = !['GET', 'HEAD'].includes(method) && endpoint.startsWith('/verification/');
-    const timeoutMs = Number(options.timeoutMs || (isVerificationWrite ? 120000 : 30000));
+    const timeoutMs = Number(options.timeoutMs || (isVerificationWrite ? 120000 : 45000));
     const controller = !options.signal && typeof AbortController !== 'undefined' && timeoutMs > 0
       ? new AbortController()
       : null;
@@ -100,7 +100,9 @@ export const api = {
       const isAbort = err?.name === 'AbortError';
       const errOut = new Error(
         isAbort
-          ? 'Document verification took longer than expected and timed out. Your document may still be processing; please retry.'
+          ? (isVerificationWrite
+              ? 'Document verification took longer than expected and timed out. Your document may still be processing; please retry.'
+              : 'Request timed out while waiting for the server. Please verify your connection or try again.')
           : 'Unable to connect to RYVON API service. Please verify the backend server is running.'
       );
       errOut.isNetworkError = !isAbort;
@@ -139,7 +141,9 @@ export const api = {
         if (detailMsg) message = `${message || 'Validation failed'} (${detailMsg})`;
       }
       if (res.status === 404 && (!message || /^route not found$/i.test(message))) {
-        message = `Verification endpoint not found (${endpoint}). Restart the backend server or verify API routing.`;
+        message = endpoint.startsWith('/verification/')
+          ? `Verification endpoint not found (${endpoint}). Restart the backend server or verify API routing.`
+          : `API endpoint not found (${endpoint}).`;
       }
       if (!message) {
         if (res.status === 413) {

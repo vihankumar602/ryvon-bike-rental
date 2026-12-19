@@ -47677,6 +47677,9 @@ body:not(.dark) .site-footer .brand-text {
   --doc-accent-soft: #faf5ff;
   --doc-accent-border: #8b5cf6;
   color: var(--doc-ink);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 body.dark .doc-verify-shell {
@@ -49390,6 +49393,12 @@ body.dark .doc-verify-shell .doc-vp-banner.is-danger .doc-vp-banner-copy p {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 14px;
+  }
+}
+
+@media (max-width: 900px) {
+  .doc-verify-shell .doc-cards-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
